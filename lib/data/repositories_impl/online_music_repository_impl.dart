@@ -39,14 +39,20 @@ class OnlineMusicRepositoryImpl implements OnlineMusicRepository {
     if (!song.isOnline) return Uri.file(song.filePath);
     final videoId = song.youtubeVideoId!;
     final settings = _settingsRepository.getSettings();
-    final (uri, bitrate) = await _datasource.resolveStreamUri(
+    final resolved = await _datasource.resolveStream(
       videoId,
       quality: quality,
       maxCacheSizeMb: settings.maxCacheSizeMb,
     );
-    onBitrate?.call(bitrate);
-    return uri;
+    onBitrate?.call(resolved.bitrate);
+    if (resolved.isLocal) {
+      onBackgroundCached?.call(resolved.uri.toFilePath());
+    }
+    return resolved.uri;
   }
+
+  @override
+  Future<bool> isSongDownloaded(String videoId) => _datasource.isDownloadedLocally(videoId);
 
   @override
   Future<Song> downloadSong(

@@ -16,6 +16,7 @@ import '../../providers/online_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../widgets/ambient_mood_background.dart';
 import '../../widgets/glassmorphic_card.dart';
+import '../../widgets/playlist_picker_sheet.dart';
 import '../../widgets/reimix_bottom_sheet.dart';
 import '../../widgets/reimix_empty_state.dart';
 import '../../widgets/reimix_section_header.dart';
@@ -35,6 +36,7 @@ class _OnlineMusicScreenState extends ConsumerState<OnlineMusicScreen> {
   late final FocusNode _focus;
   Timer? _suggestDebounce;
   int _selectedTab = 0; // 0: Songs, 1: Playlists
+  String _submittedQuery = '';
 
   @override
   void initState() {
@@ -61,12 +63,16 @@ class _OnlineMusicScreenState extends ConsumerState<OnlineMusicScreen> {
   }
 
   void _onQueryChanged(String val) {
-    setState(() {});
     _suggestDebounce?.cancel();
     if (val.trim().isEmpty) {
+      _submittedQuery = '';
+      setState(() {});
       ref.read(onlineSuggestProvider.notifier).clear();
+      ref.read(youtubeSearchProvider.notifier).search('');
+      ref.read(youtubePlaylistSearchProvider.notifier).clear();
       return;
     }
+    setState(() {});
     _suggestDebounce = Timer(const Duration(milliseconds: 250), () {
       if (!mounted) return;
       ref.read(onlineSuggestProvider.notifier).fetchSuggestions(val);
@@ -78,6 +84,7 @@ class _OnlineMusicScreenState extends ConsumerState<OnlineMusicScreen> {
     if (clean.isEmpty) return;
     _suggestDebounce?.cancel();
     _ctrl.text = clean;
+    _submittedQuery = clean;
     _focus.unfocus();
     setState(() {});
     ref.read(onlineSuggestProvider.notifier).clear();
@@ -89,6 +96,7 @@ class _OnlineMusicScreenState extends ConsumerState<OnlineMusicScreen> {
   void _clearSearch() {
     _suggestDebounce?.cancel();
     _ctrl.clear();
+    _submittedQuery = '';
     setState(() {});
     ref.read(youtubeSearchProvider.notifier).search('');
     ref.read(youtubePlaylistSearchProvider.notifier).clear();
@@ -228,9 +236,9 @@ class _OnlineMusicScreenState extends ConsumerState<OnlineMusicScreen> {
               Expanded(
                 child: _focus.hasFocus && query.isNotEmpty
                     ? _buildSuggestionsList(combinedSuggestions, filteredRecents, colors)
-                    : (query.isEmpty
+                    : (_submittedQuery.isEmpty
                         ? _buildExploreView(recents, colors)
-                        : _buildSearchResultsView(query, colors)),
+                        : _buildSearchResultsView(_submittedQuery, colors)),
               ),
             ],
           ),
@@ -580,10 +588,26 @@ class _OnlineMusicScreenState extends ConsumerState<OnlineMusicScreen> {
               onTap: () => ref
                   .read(playerProvider.notifier)
                   .play(song, queue: songs, index: idx),
-              trailing: _OnlineDownloadAction(
-                song: song,
-                colors: colors,
-                onDownload: () => _handleDownloadTap(song),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _OnlineDownloadAction(
+                    song: song,
+                    colors: colors,
+                    onDownload: () => _handleDownloadTap(song),
+                  ),
+                  IconButton(
+                    tooltip: context.l10n.moreOptions,
+                    icon: FaIcon(
+                      FontAwesomeIcons.ellipsisVertical,
+                      size: 14,
+                      color: colors.textSecondary,
+                    ),
+                    padding: const EdgeInsets.all(6),
+                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                    onPressed: () => showSongContextSheet(context, song: song),
+                  ),
+                ],
               ),
             ),
           ),
@@ -838,7 +862,7 @@ class _MoodRadioCard extends StatelessWidget {
   }
 }
 
-class _TrendingCard extends StatelessWidget {
+class _TrendingCard extends ConsumerWidget {
   final Song song;
   final ReimixThemeColors colors;
   final VoidCallback onTap;
@@ -852,8 +876,40 @@ class _TrendingCard extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
+    final videoId = song.filePath.replaceFirst('youtube://', '');
+    final task = ref.watch(downloadTasksProvider.select((map) => map[videoId]));
+    final isLive = song.durationMs <= 0;
+
+    final Widget downloadIcon = switch (task?.status) {
+      DownloadTaskStatus.downloading => const SizedBox(
+        width: 14,
+        height: 14,
+        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+      ),
+      DownloadTaskStatus.queued => const FaIcon(
+        FontAwesomeIcons.clock,
+        size: 12,
+        color: Colors.white,
+      ),
+      DownloadTaskStatus.completed => const FaIcon(
+        FontAwesomeIcons.check,
+        size: 12,
+        color: Colors.white,
+      ),
+      DownloadTaskStatus.failed => const FaIcon(
+        FontAwesomeIcons.rotateRight,
+        size: 12,
+        color: Colors.white,
+      ),
+      null => const FaIcon(
+        FontAwesomeIcons.download,
+        size: 12,
+        color: Colors.white,
+      ),
+    };
+
     return GestureDetector(
       onTap: onTap,
       child: SizedBox(
@@ -875,11 +931,15 @@ class _TrendingCard extends StatelessWidget {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.55),
+                      color: isLive
+                          ? Theme.of(context).colorScheme.error.withValues(alpha: 0.85)
+                          : Colors.black.withValues(alpha: 0.55),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Text(
-                      formatDuration(Duration(milliseconds: song.durationMs)),
+                      isLive
+                          ? l10n.liveBadge
+                          : formatDuration(Duration(milliseconds: song.durationMs)),
                       style: AppTextStyles.numeric(fontSize: 11, color: Colors.white),
                     ),
                   ),
@@ -891,7 +951,16 @@ class _TrendingCard extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       GestureDetector(
-                        onTap: onDownload,
+                        onTap: () {
+                          if (task?.status == DownloadTaskStatus.downloading ||
+                              task?.status == DownloadTaskStatus.queued) {
+                            ref.read(downloadQueueProvider.notifier).cancel(videoId);
+                          } else if (task?.status == DownloadTaskStatus.failed) {
+                            ref.read(downloadQueueProvider.notifier).retry(videoId);
+                          } else {
+                            onDownload();
+                          }
+                        },
                         child: Container(
                           width: 30,
                           height: 30,
@@ -899,13 +968,7 @@ class _TrendingCard extends StatelessWidget {
                             color: Colors.black.withValues(alpha: 0.55),
                             shape: BoxShape.circle,
                           ),
-                          child: const Center(
-                            child: FaIcon(
-                              FontAwesomeIcons.download,
-                              size: 12,
-                              color: Colors.white,
-                            ),
-                          ),
+                          child: Center(child: downloadIcon),
                         ),
                       ),
                       const SizedBox(width: 6),
@@ -1068,6 +1131,9 @@ class _OnlinePlaylistDetailSheet extends ConsumerWidget {
     final l10n = context.l10n;
     final colors = ReimixThemeColors.of(context);
     final videosAsync = ref.watch(playlistVideosProvider(playlist.id));
+    final currentPath = ref.watch(playerProvider.select((s) => s.currentSong?.filePath));
+    final loadedSongs = videosAsync.value;
+    final count = loadedSongs?.length ?? playlist.videoCount;
 
     return SizedBox(
       height: MediaQuery.sizeOf(context).height * 0.72,
@@ -1102,7 +1168,7 @@ class _OnlinePlaylistDetailSheet extends ConsumerWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        l10n.songsCount(playlist.videoCount),
+                        l10n.songsCount(count),
                         style: AppTextStyles.bodySmall(color: colors.textSecondary),
                       ),
                     ],
@@ -1113,26 +1179,41 @@ class _OnlinePlaylistDetailSheet extends ConsumerWidget {
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
-            child: SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: videosAsync.value == null || videosAsync.value!.isEmpty
-                    ? null
-                    : () {
-                        final songs = videosAsync.value!;
-                        ref
-                            .read(playerProvider.notifier)
-                            .play(songs.first, queue: songs, index: 0);
-                        Navigator.pop(context);
-                      },
-                icon: const FaIcon(FontAwesomeIcons.play, size: 12),
-                label: Text(l10n.playPlaylistQueue),
-                style: FilledButton.styleFrom(
-                  backgroundColor: colors.accent,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            child: Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: loadedSongs == null || loadedSongs.isEmpty
+                        ? null
+                        : () {
+                            ref
+                                .read(playerProvider.notifier)
+                                .play(loadedSongs.first, queue: loadedSongs, index: 0);
+                            Navigator.pop(context);
+                          },
+                    icon: const FaIcon(FontAwesomeIcons.play, size: 12),
+                    label: Text(l10n.playPlaylistQueue),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: colors.accent,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                  ),
                 ),
-              ),
+                const SizedBox(width: AppDimensions.sp8),
+                OutlinedButton.icon(
+                  onPressed: loadedSongs == null || loadedSongs.isEmpty
+                      ? null
+                      : () => showPlaylistPickerSheet(context, songs: loadedSongs),
+                  icon: const FaIcon(FontAwesomeIcons.folderPlus, size: 12),
+                  label: Text(l10n.saveQueueAsPlaylist),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: colors.accent,
+                    side: BorderSide(color: colors.accent.withValues(alpha: 0.45)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: AppDimensions.sp12),
@@ -1161,8 +1242,10 @@ class _OnlinePlaylistDetailSheet extends ConsumerWidget {
                   itemCount: songs.length,
                   itemBuilder: (_, idx) {
                     final song = songs[idx];
+                    final isPlaying = currentPath == song.filePath;
                     return SongListTile(
                       song: song,
+                      isPlaying: isPlaying,
                       isCompact: true,
                       onTap: () {
                         ref
@@ -1170,19 +1253,35 @@ class _OnlinePlaylistDetailSheet extends ConsumerWidget {
                             .play(song, queue: songs, index: idx);
                         Navigator.pop(context);
                       },
-                      trailing: _OnlineDownloadAction(
-                        song: song,
-                        colors: colors,
-                        onDownload: () async {
-                          final added = await ref
-                              .read(downloadQueueProvider.notifier)
-                              .download(song);
-                          if (!context.mounted) return;
-                          showReimixSnackBar(
-                            context,
-                            added ? l10n.downloadQueued : l10n.alreadyDownloadedOrQueued,
-                          );
-                        },
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _OnlineDownloadAction(
+                            song: song,
+                            colors: colors,
+                            onDownload: () async {
+                              final added = await ref
+                                  .read(downloadQueueProvider.notifier)
+                                  .download(song);
+                              if (!context.mounted) return;
+                              showReimixSnackBar(
+                                context,
+                                added ? l10n.downloadQueued : l10n.alreadyDownloadedOrQueued,
+                              );
+                            },
+                          ),
+                          IconButton(
+                            tooltip: l10n.moreOptions,
+                            icon: FaIcon(
+                              FontAwesomeIcons.ellipsisVertical,
+                              size: 13,
+                              color: colors.textSecondary,
+                            ),
+                            padding: const EdgeInsets.all(6),
+                            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                            onPressed: () => showSongContextSheet(context, song: song),
+                          ),
+                        ],
                       ),
                     );
                   },

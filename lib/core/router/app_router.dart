@@ -229,19 +229,35 @@ class _MainShellState extends ConsumerState<_MainShell> {
         if (!mounted) return;
         final l10n = context.l10n;
         final lower = err.message.toLowerCase();
-        final isNetwork = lower.contains('stream') || lower.contains('youtube');
-        final isMissing = lower.contains('missing') || lower.contains('not found');
+        final String message;
+        var shouldSkip = false;
+
+        switch (err.type) {
+          case AudioErrorType.network:
+            message = l10n.audioErrorNetwork;
+          case AudioErrorType.streamUnavailable:
+            message = l10n.audioErrorStreamUnavailable;
+          case AudioErrorType.missingFile:
+            message = l10n.audioErrorMissing;
+            shouldSkip = true;
+          case AudioErrorType.playbackFailed:
+          case AudioErrorType.unknown:
+            final isNetwork = lower.contains('stream') || lower.contains('youtube');
+            final isMissing = lower.contains('missing') || lower.contains('not found');
+            message = isNetwork
+                ? l10n.audioErrorNetwork
+                : (isMissing ? l10n.audioErrorMissing : l10n.audioErrorSkip);
+            shouldSkip = isMissing;
+        }
 
         showReimixSnackBar(
           context,
-          isNetwork
-              ? l10n.audioErrorNetwork
-              : (isMissing ? l10n.audioErrorMissing : l10n.audioErrorSkip),
+          message,
           isError: true,
           duration: const Duration(seconds: 3),
         );
 
-        if (isMissing) {
+        if (shouldSkip) {
           ref.read(playerProvider.notifier).skipToNext();
         }
       });

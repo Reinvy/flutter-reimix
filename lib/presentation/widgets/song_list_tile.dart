@@ -22,6 +22,22 @@ import 'reimix_snackbar.dart';
 import 'song_artwork.dart';
 import 'song_info_sheet.dart';
 
+/// Opens the contextual action bottom sheet for [song].
+void showSongContextSheet(
+  BuildContext context, {
+  required Song song,
+  VoidCallback? onRemoveFromPlaylist,
+}) {
+  showReimixBottomSheet<void>(
+    context: context,
+    builder: (_) => _SongContextSheet(
+      song: song,
+      parentContext: context,
+      onRemoveFromPlaylist: onRemoveFromPlaylist,
+    ),
+  );
+}
+
 /// Polished song list tile with artwork, mood tag dots, compact mode,
 /// multi-select batch mode, and a fully functional context menu.
 class SongListTile extends ConsumerWidget {
@@ -172,13 +188,10 @@ class SongListTile extends ConsumerWidget {
   }
 
   void _showContextSheet(BuildContext context, WidgetRef ref) {
-    showReimixBottomSheet<void>(
-      context: context,
-      builder: (ctx) => _SongContextSheet(
-        song: song,
-        parentContext: context,
-        onRemoveFromPlaylist: onRemoveFromPlaylist,
-      ),
+    showSongContextSheet(
+      context,
+      song: song,
+      onRemoveFromPlaylist: onRemoveFromPlaylist,
     );
   }
 }

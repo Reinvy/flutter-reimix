@@ -396,6 +396,8 @@ class AppLocalizations {
     'Sudah sedang diunduh atau dalam antrean.',
   );
   String get playPlaylistQueue => _t('Play Playlist', 'Putar Playlist');
+  String get liveBadge => 'LIVE';
+  String get moreOptions => _t('More options', 'Opsi lainnya');
 
   // ── Stats / Listening Insights ──────────────────────────────────────────────
   String get stats => _t('Listening Insights', 'Statistik Mendengar');
@@ -523,6 +525,10 @@ class AppLocalizations {
   String get audioErrorMissing => _t(
     'Audio file not found — skipping track.',
     'File audio tidak ditemukan — melewati lagu.',
+  );
+  String get audioErrorStreamUnavailable => _t(
+    'This online track is unavailable right now.',
+    'Lagu online ini sedang tidak tersedia.',
   );
 }
 

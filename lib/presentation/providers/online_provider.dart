@@ -92,10 +92,13 @@ final downloadTasksProvider =
 // ── YouTube Search Notifier ──────────────────────────────────────────────────
 
 class YoutubeSearchNotifier extends Notifier<AsyncValue<List<Song>>> {
+  int _requestId = 0;
+
   @override
   AsyncValue<List<Song>> build() => const AsyncValue.data([]);
 
   Future<void> search(String query) async {
+    final reqId = ++_requestId;
     if (query.trim().isEmpty) {
       state = const AsyncValue.data([]);
       return;
@@ -103,10 +106,10 @@ class YoutubeSearchNotifier extends Notifier<AsyncValue<List<Song>>> {
     state = const AsyncValue.loading();
     try {
       final songs = await ref.read(onlineMusicRepositoryProvider).searchSongs(query);
-      if (!ref.mounted) return;
+      if (!ref.mounted || reqId != _requestId) return;
       state = AsyncValue.data(songs);
     } catch (e, stack) {
-      if (!ref.mounted) return;
+      if (!ref.mounted || reqId != _requestId) return;
       state = AsyncValue.error(e, stack);
     }
   }
@@ -203,7 +206,32 @@ class DownloadQueueNotifier extends Notifier<Map<String, double>> {
 
   Future<bool> download(Song song, [WidgetRef? widgetRef]) async {
     final videoId = _extractVideoId(song);
-    if (state.containsKey(videoId)) return false;
+    if (state.containsKey(videoId) || isCompleted(videoId)) return false;
+
+    // Synchronously skip tracks already present in the scanned local library.
+    try {
+      final librarySongs = ref.read(libraryProvider).value;
+      if (librarySongs != null) {
+        final targetMarker = 'youtube_$videoId.';
+        final existsInLibrary = librarySongs.any(
+          (s) => !s.isOnline && s.filePath.contains(targetMarker),
+        );
+        if (existsInLibrary) {
+          ref.read(downloadTasksProvider.notifier).put(
+            DownloadTaskInfo(
+              song: song,
+              videoId: videoId,
+              status: DownloadTaskStatus.completed,
+              progress: 1.0,
+            ),
+          );
+          return false;
+        }
+      }
+    } catch (_) {
+      // Safe in isolated unit tests where objectBoxProvider isn't overridden.
+    }
+
     _enqueue(song);
     return true;
   }
@@ -250,30 +278,40 @@ class DownloadQueueNotifier extends Notifier<Map<String, double>> {
 
     try {
       final repo = ref.read(onlineMusicRepositoryProvider);
-      await repo.downloadSong(
-        song,
-        cancelToken: token,
-        onProgress: (p) {
-          if (token.isCancelled) return;
-          _speeds[videoId] = p.speedLabel;
-          _etas[videoId] = p.etaLabel;
-          if (ref.mounted) {
-            state = {...state, videoId: p.progress};
-            ref
-                .read(downloadTasksProvider.notifier)
-                .update(
-                  videoId,
-                  (cur) => cur.copyWith(
-                    status: DownloadTaskStatus.downloading,
-                    progress: p.progress,
-                    speedLabel: p.speedLabel,
-                    etaLabel: p.etaLabel,
-                  ),
-                );
-          }
-        },
-      );
-      succeeded = !token.isCancelled;
+      var alreadyOnDisk = false;
+      try {
+        alreadyOnDisk = await repo.isSongDownloaded(videoId);
+      } catch (_) {}
+      if (token.isCancelled) {
+        succeeded = false;
+      } else if (alreadyOnDisk) {
+        succeeded = true;
+      } else {
+        await repo.downloadSong(
+          song,
+          cancelToken: token,
+          onProgress: (p) {
+            if (token.isCancelled) return;
+            _speeds[videoId] = p.speedLabel;
+            _etas[videoId] = p.etaLabel;
+            if (ref.mounted) {
+              state = {...state, videoId: p.progress};
+              ref
+                  .read(downloadTasksProvider.notifier)
+                  .update(
+                    videoId,
+                    (cur) => cur.copyWith(
+                      status: DownloadTaskStatus.downloading,
+                      progress: p.progress,
+                      speedLabel: p.speedLabel,
+                      etaLabel: p.etaLabel,
+                    ),
+                  );
+            }
+          },
+        );
+        succeeded = !token.isCancelled;
+      }
     } catch (e) {
       failure = e;
     } finally {
@@ -424,10 +462,13 @@ final onlineRecentsProvider = AsyncNotifierProvider<OnlineRecentsNotifier, List<
 // ── Online Search Autocomplete Suggestions ───────────────────────────────────
 
 class OnlineSuggestNotifier extends Notifier<AsyncValue<List<String>>> {
+  int _requestId = 0;
+
   @override
   AsyncValue<List<String>> build() => const AsyncValue.data([]);
 
   Future<void> fetchSuggestions(String query) async {
+    final reqId = ++_requestId;
     if (query.trim().isEmpty) {
       state = const AsyncValue.data([]);
       return;
@@ -435,15 +476,16 @@ class OnlineSuggestNotifier extends Notifier<AsyncValue<List<String>>> {
     state = const AsyncValue.loading();
     try {
       final suggestions = await ref.read(onlineMusicRepositoryProvider).getSearchSuggestions(query);
-      if (!ref.mounted) return;
+      if (!ref.mounted || reqId != _requestId) return;
       state = AsyncValue.data(suggestions);
     } catch (e, stack) {
-      if (!ref.mounted) return;
+      if (!ref.mounted || reqId != _requestId) return;
       state = AsyncValue.error(e, stack);
     }
   }
 
   void clear() {
+    _requestId++;
     state = const AsyncValue.data([]);
   }
 }
@@ -454,10 +496,13 @@ final onlineSuggestProvider =
 // ── Online Playlist Search Notifier ──────────────────────────────────────────
 
 class YoutubePlaylistSearchNotifier extends Notifier<AsyncValue<List<OnlinePlaylist>>> {
+  int _requestId = 0;
+
   @override
   AsyncValue<List<OnlinePlaylist>> build() => const AsyncValue.data([]);
 
   Future<void> search(String query) async {
+    final reqId = ++_requestId;
     if (query.trim().isEmpty) {
       state = const AsyncValue.data([]);
       return;
@@ -465,15 +510,16 @@ class YoutubePlaylistSearchNotifier extends Notifier<AsyncValue<List<OnlinePlayl
     state = const AsyncValue.loading();
     try {
       final playlists = await ref.read(onlineMusicRepositoryProvider).searchPlaylists(query);
-      if (!ref.mounted) return;
+      if (!ref.mounted || reqId != _requestId) return;
       state = AsyncValue.data(playlists);
     } catch (e, stack) {
-      if (!ref.mounted) return;
+      if (!ref.mounted || reqId != _requestId) return;
       state = AsyncValue.error(e, stack);
     }
   }
 
   void clear() {
+    _requestId++;
     state = const AsyncValue.data([]);
   }
 }
@@ -492,17 +538,20 @@ final playlistVideosProvider = FutureProvider.family<List<Song>, String>((ref, p
 // ── YouTube Trending Music Notifier ──────────────────────────────────────────
 
 class YoutubeTrendingNotifier extends Notifier<AsyncValue<List<Song>>> {
+  int _requestId = 0;
+
   @override
   AsyncValue<List<Song>> build() => const AsyncValue.data([]);
 
   Future<void> fetchTrending() async {
+    final reqId = ++_requestId;
     state = const AsyncValue.loading();
     try {
       final songs = await ref.read(onlineMusicRepositoryProvider).getTrendingMusic();
-      if (!ref.mounted) return;
+      if (!ref.mounted || reqId != _requestId) return;
       state = AsyncValue.data(songs);
     } catch (e, stack) {
-      if (!ref.mounted) return;
+      if (!ref.mounted || reqId != _requestId) return;
       state = AsyncValue.error(e, stack);
     }
   }

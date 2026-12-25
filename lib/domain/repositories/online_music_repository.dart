@@ -45,6 +45,9 @@ abstract class OnlineMusicRepository {
     void Function(String localCachePath)? onBackgroundCached,
   });
 
+  /// Returns `true` when [videoId] is already downloaded on disk.
+  Future<bool> isSongDownloaded(String videoId);
+
   /// Downloads [song] to app downloads directory and persists it locally.
   Future<Song> downloadSong(
     Song song, {

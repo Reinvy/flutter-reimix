@@ -43,6 +43,7 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
   final _bitrateSubject = BehaviorSubject<int?>.seeded(null);
   final Map<String, int> _bitrateByPath = {};
   final Set<int> _resolvedIndices = {};
+  final Map<String, Future<bool>> _inFlightResolves = {};
 
   final List<StreamSubscription<dynamic>> _subscriptions = [];
 
@@ -50,6 +51,8 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
   int _currentIndex = 0;
   int _consecutiveErrors = 0;
   bool _hasPlaylistLoaded = false;
+  int _playGeneration = 0;
+  bool _isReplacingSource = false;
 
   /// True when platform supports hardware equalizer/loudness effects.
   bool get isEqualizerSupported => Platform.isAndroid && _equalizer != null;
@@ -77,7 +80,6 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
         audioPipeline: AudioPipeline(
           androidAudioEffects: [loudness, eq],
         ),
-        userAgent: YoutubeDatasource.streamHeaders['User-Agent'],
         useProxyForRequestHeaders: false,
       );
     } else {
@@ -85,7 +87,6 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
       _loudnessEnhancer = null;
       _player = AudioPlayer(
         handleInterruptions: false,
-        userAgent: YoutubeDatasource.streamHeaders['User-Agent'],
         useProxyForRequestHeaders: false,
       );
     }
@@ -103,6 +104,7 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
 
     _subscriptions.add(
       _player.currentIndexStream.listen((index) {
+        if (_isReplacingSource) return;
         if (index == null || index < 0 || index >= _queue.length) return;
         _currentIndex = index;
         final song = _queue[_currentIndex];
@@ -110,12 +112,27 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
         mediaItem.add(song.toMediaItem());
         _bitrateSubject.add(song.isOnline ? _bitrateByPath[song.filePath] : null);
 
-        // If user jumped/shuffled into an unresolved YouTube track, resolve it now.
+        // If user jumped/shuffled into an unresolved YouTube track, pause placeholder,
+        // emit loading state, and resolve it before playing.
         if (song.isOnline && !_resolvedIndices.contains(index)) {
-          unawaited(_resolveAndReplaceAt(index, autoPlay: _player.playing));
+          final shouldPlay = _player.playing || playbackState.value.playing;
+          unawaited(_player.pause());
+          _emitProcessingState(
+            AudioProcessingState.loading,
+            playing: false,
+            queueIndex: index,
+          );
+          unawaited(
+            _resolveActiveOnlineTrack(
+              index,
+              generation: _playGeneration,
+              autoPlay: shouldPlay,
+            ),
+          );
+          return;
         }
         // Preload adjacent tracks without overwriting current bitrate.
-        unawaited(_preloadIndex(index + 1));
+        unawaited(_preloadIndex(index + 1, generation: _playGeneration));
       }),
     );
   }
@@ -159,28 +176,60 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> _handlePlaybackError(Object error) async {
     _consecutiveErrors++;
     final song = currentSong;
-    if (song == null) return;
+    if (song == null) {
+      _emitProcessingState(AudioProcessingState.idle, playing: false);
+      return;
+    }
 
-    // Attempt one YouTube URL refresh if online stream expired.
+    // Attempt one YouTube cache eviction + URL refresh if online stream expired/corrupt.
     if (song.isOnline && _consecutiveErrors <= 1) {
       final videoId = song.youtubeVideoId!;
-      _youtubeDatasource.evictMemoryCache(videoId);
-      final refreshed = await _resolveAndReplaceAt(_currentIndex, autoPlay: _player.playing);
+      await _youtubeDatasource.evictCache(videoId);
+      final refreshed = await _resolveAndReplaceAt(
+        _currentIndex,
+        generation: _playGeneration,
+        autoPlay: true,
+      );
       if (refreshed) return;
     }
 
     // Stop auto-skip loops if every track fails consecutively.
     final isFatalLoop = _consecutiveErrors >= 3 || _consecutiveErrors >= _queue.length;
-    final message = song.isOnline
-        ? 'Could not load online stream for "${song.title}".'
-        : 'Cannot play "${song.title}" — file may be missing or corrupt.';
-    _errorController.add(AudioException(message, cause: error));
+    final AudioErrorType errorType;
+    final String message;
+    if (song.isOnline) {
+      errorType = AudioErrorType.network;
+      message = 'Could not load online stream for "${song.title}".';
+    } else if (!File(song.filePath).existsSync()) {
+      errorType = AudioErrorType.missingFile;
+      message = 'Cannot play "${song.title}" — file may be missing or deleted.';
+    } else {
+      errorType = AudioErrorType.playbackFailed;
+      message = 'Cannot play "${song.title}" — file may be corrupt.';
+    }
+
     if (isFatalLoop) {
       await _player.pause();
     }
+    _emitProcessingState(AudioProcessingState.idle, playing: false);
+    _errorController.add(AudioException(message, cause: error, type: errorType));
   }
 
   // ── Internal helpers ────────────────────────────────────────────────────────
+
+  void _emitProcessingState(
+    AudioProcessingState processingState, {
+    bool? playing,
+    int? queueIndex,
+  }) {
+    playbackState.add(
+      playbackState.value.copyWith(
+        processingState: processingState,
+        playing: playing ?? playbackState.value.playing,
+        queueIndex: queueIndex ?? _currentIndex,
+      ),
+    );
+  }
 
   void _broadcastState(PlaybackEvent event) {
     final playing = _player.playing;
@@ -225,18 +274,18 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
       final settings = _settingsRepository?.getSettings();
       final quality = settings?.streamingQuality ?? 'auto';
       final maxCacheMb = settings?.maxCacheSizeMb ?? 500;
-      final (uri, bitrate) = await _youtubeDatasource.resolveStreamUri(
+      final resolved = await _youtubeDatasource.resolveStream(
         song.youtubeVideoId!,
         quality: quality,
         maxCacheSizeMb: maxCacheMb,
       );
-      _bitrateByPath[song.filePath] = bitrate;
+      _bitrateByPath[song.filePath] = resolved.bitrate;
       if (currentSong?.filePath == song.filePath) {
-        _bitrateSubject.add(bitrate);
+        _bitrateSubject.add(resolved.bitrate);
       }
       return AudioSource.uri(
-        uri,
-        headers: uri.isScheme('file') ? null : YoutubeDatasource.streamHeaders,
+        resolved.uri,
+        headers: (resolved.isLocal || resolved.headers.isEmpty) ? null : resolved.headers,
         tag: song.toMediaItem(),
       );
     }
@@ -244,45 +293,102 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   AudioSource _createPlaceholderSource(Song song) {
-    // Use a minimal silent asset/uri placeholder ONLY when unplayed online tracks
-    // sit further down the queue; resolved lazily before/upon selection.
+    // Use a safe silent placeholder duration (at least 60s when unknown) so the
+    // queue never immediately finishes and cascades skips before resolution completes.
     return SilenceAudioSource(
-      duration: Duration(milliseconds: song.durationMs > 0 ? song.durationMs : 1000),
+      duration: Duration(milliseconds: song.durationMs > 0 ? song.durationMs : 60000),
       tag: song.toMediaItem(),
     );
   }
 
-  Future<bool> _resolveAndReplaceAt(int index, {bool autoPlay = false}) async {
+  Future<void> _resolveActiveOnlineTrack(
+    int index, {
+    required int generation,
+    required bool autoPlay,
+  }) async {
+    if (generation != _playGeneration || index < 0 || index >= _queue.length) return;
+    final song = _queue[index];
+    final ok = await _resolveAndReplaceAt(
+      index,
+      generation: generation,
+      autoPlay: autoPlay,
+      startFromZero: true,
+    );
+    if (generation != _playGeneration) return;
+    if (!ok) {
+      _emitProcessingState(AudioProcessingState.idle, playing: false);
+      _errorController.add(
+        AudioException(
+          'Could not load online stream for "${song.title}".',
+          type: AudioErrorType.network,
+        ),
+      );
+      return;
+    }
+    unawaited(_preloadIndex(index + 1, generation: generation));
+  }
+
+  Future<bool> _resolveAndReplaceAt(
+    int index, {
+    int? generation,
+    bool autoPlay = false,
+    bool startFromZero = false,
+  }) async {
     if (index < 0 || index >= _queue.length) return false;
     final song = _queue[index];
     if (!song.isOnline) return true;
+    final gen = generation ?? _playGeneration;
 
-    try {
-      final position = index == _currentIndex ? _player.position : Duration.zero;
-      final resolved = await _createResolvedSource(song);
-      if (index >= _queue.length || _queue[index].filePath != song.filePath) {
+    final key = '${gen}_${song.filePath}';
+    final existing = _inFlightResolves[key];
+    if (existing != null) {
+      return existing;
+    }
+
+    final future = () async {
+      try {
+        final resolved = await _createResolvedSource(song);
+        if (gen != _playGeneration || index >= _queue.length || _queue[index].filePath != song.filePath) {
+          return false;
+        }
+        _isReplacingSource = true;
+        try {
+          final targetPos =
+              (index == _currentIndex && !startFromZero) ? _player.position : Duration.zero;
+          await _player.insertAudioSource(index, resolved);
+          await _player.removeAudioSourceAt(index + 1);
+          _resolvedIndices.add(index);
+
+          if (index == _currentIndex) {
+            await _player.seek(targetPos, index: index);
+            if (autoPlay) await _player.play();
+          }
+        } finally {
+          _isReplacingSource = false;
+        }
+        return true;
+      } catch (_) {
         return false;
       }
-      await _player.insertAudioSource(index, resolved);
-      await _player.removeAudioSourceAt(index + 1);
-      _resolvedIndices.add(index);
+    }();
 
-      if (index == _currentIndex) {
-        if (position > Duration.zero) await _player.seek(position, index: index);
-        if (autoPlay) await _player.play();
+    _inFlightResolves[key] = future;
+    future.whenComplete(() {
+      if (identical(_inFlightResolves[key], future)) {
+        _inFlightResolves.remove(key);
       }
-      return true;
-    } catch (_) {
-      return false;
-    }
+    });
+    return future;
   }
 
-  Future<void> _preloadIndex(int index) async {
+  Future<void> _preloadIndex(int index, {int? generation}) async {
+    final gen = generation ?? _playGeneration;
+    if (gen != _playGeneration) return;
     if (index < 0 || index >= _queue.length) return;
     if (_resolvedIndices.contains(index)) return;
     final nextSong = _queue[index];
     if (!nextSong.isOnline) return;
-    await _resolveAndReplaceAt(index, autoPlay: false);
+    await _resolveAndReplaceAt(index, generation: gen, autoPlay: false);
   }
 
   // ── Public Playback & Queue API ─────────────────────────────────────────────
@@ -295,6 +401,8 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
     Duration initialPosition = Duration.zero,
     bool autoPlay = true,
   }) async {
+    final gen = ++_playGeneration;
+    _inFlightResolves.clear();
     _queue = List<Song>.from(queue ?? [song]);
     _currentIndex = queueIndex.clamp(0, _queue.length - 1);
     _resolvedIndices.clear();
@@ -303,6 +411,11 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
     final activeSong = _queue[_currentIndex];
     mediaItem.add(activeSong.toMediaItem());
     _bitrateSubject.add(activeSong.isOnline ? _bitrateByPath[activeSong.filePath] : null);
+    _emitProcessingState(
+      AudioProcessingState.loading,
+      playing: false,
+      queueIndex: _currentIndex,
+    );
 
     try {
       final sources = <AudioSource>[];
@@ -310,6 +423,7 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
         final s = _queue[i];
         if (i == _currentIndex) {
           sources.add(await _createResolvedSource(s));
+          if (gen != _playGeneration) return;
           _resolvedIndices.add(i);
         } else if (s.isOnline) {
           sources.add(_createPlaceholderSource(s));
@@ -319,23 +433,44 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
         }
       }
 
-      await _player.setAudioSources(
-        sources,
-        initialIndex: _currentIndex,
-        initialPosition: initialPosition,
-      );
+      if (gen != _playGeneration) return;
+      _isReplacingSource = true;
+      try {
+        await _player.setAudioSources(
+          sources,
+          initialIndex: _currentIndex,
+          initialPosition: initialPosition,
+        );
+      } finally {
+        _isReplacingSource = false;
+      }
       _hasPlaylistLoaded = true;
       if (autoPlay) {
         await _player.play();
       }
-      unawaited(_preloadIndex(_currentIndex + 1));
+      unawaited(_preloadIndex(_currentIndex + 1, generation: gen));
     } catch (e) {
-      _errorController.add(
-        AudioException(
-          'Cannot play "${activeSong.title}" — file may have been moved or deleted.',
-          cause: e,
-        ),
-      );
+      if (gen != _playGeneration) return;
+      _emitProcessingState(AudioProcessingState.idle, playing: false);
+      if (e is AudioException) {
+        _errorController.add(e);
+      } else if (activeSong.isOnline) {
+        _errorController.add(
+          AudioException(
+            'Could not load online stream for "${activeSong.title}".',
+            cause: e,
+            type: AudioErrorType.network,
+          ),
+        );
+      } else {
+        _errorController.add(
+          AudioException(
+            'Cannot play "${activeSong.title}" — file may be missing or deleted.',
+            cause: e,
+            type: AudioErrorType.missingFile,
+          ),
+        );
+      }
     }
   }
 
@@ -435,7 +570,24 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
     final song = _queue[index];
     mediaItem.add(song.toMediaItem());
     if (song.isOnline && !_resolvedIndices.contains(index)) {
-      await _resolveAndReplaceAt(index, autoPlay: true);
+      await _player.pause();
+      _emitProcessingState(AudioProcessingState.loading, playing: false, queueIndex: index);
+      final ok = await _resolveAndReplaceAt(
+        index,
+        generation: _playGeneration,
+        autoPlay: true,
+        startFromZero: true,
+      );
+      if (!ok) {
+        _emitProcessingState(AudioProcessingState.idle, playing: false);
+        _errorController.add(
+          AudioException(
+            'Could not load online stream for "${song.title}".',
+            type: AudioErrorType.network,
+          ),
+        );
+      }
+      return;
     }
     await _player.seek(Duration.zero, index: index);
     await _player.play();
@@ -443,6 +595,8 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
 
   /// Clears the queue and stops playback.
   Future<void> clearQueue() async {
+    _playGeneration++;
+    _inFlightResolves.clear();
     _queue.clear();
     _resolvedIndices.clear();
     _currentIndex = 0;

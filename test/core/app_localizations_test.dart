@@ -46,7 +46,12 @@ void main() {
         (en.inhale, id.inhale),
         (en.exhale, id.exhale),
         (en.rescanLibrary, id.rescanLibrary),
+        (en.moreOptions, id.moreOptions),
+        (en.audioErrorStreamUnavailable, id.audioErrorStreamUnavailable),
       ];
+
+      expect(en.liveBadge, isNotEmpty);
+      expect(id.liveBadge, isNotEmpty);
 
       for (final (enVal, idVal) in pairs) {
         expect(enVal.trim(), isNotEmpty);

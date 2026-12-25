@@ -12,9 +12,24 @@ abstract class AppException implements Exception {
   String toString() => '$runtimeType: $message${cause != null ? '\n  Caused by: $cause' : ''}';
 }
 
+/// Typed error categories for audio playback and stream resolution failures.
+enum AudioErrorType {
+  network,
+  missingFile,
+  streamUnavailable,
+  playbackFailed,
+  unknown,
+}
+
 /// Thrown when audio playback fails (file not found, codec error, etc.)
 class AudioException extends AppException {
-  const AudioException(super.message, {super.cause});
+  final AudioErrorType type;
+
+  const AudioException(
+    super.message, {
+    super.cause,
+    this.type = AudioErrorType.unknown,
+  });
 }
 
 /// Thrown when file-system or storage operations fail.

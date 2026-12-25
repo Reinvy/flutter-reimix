@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:rxdart/rxdart.dart';
 
+import 'package:reimix/core/errors/app_exceptions.dart';
 import 'package:reimix/domain/entities/app_settings_entity.dart';
 import 'package:reimix/domain/entities/song.dart';
 import 'package:reimix/presentation/providers/di_providers.dart';
@@ -16,6 +19,7 @@ ProviderContainer _makeContainer(
   MockReimixAudioHandler mock, {
   MockSongRepository? songRepo,
   MockSettingsRepository? settingsRepo,
+  Stream<AudioException>? audioErrors,
 }) {
   final playbackSubject = BehaviorSubject<PlaybackState>.seeded(PlaybackState());
 
@@ -27,6 +31,7 @@ ProviderContainer _makeContainer(
   when(() => mock.mediaItem).thenAnswer((_) => BehaviorSubject<MediaItem?>.seeded(null));
   when(() => mock.currentBitrate).thenReturn(null);
   when(() => mock.currentIndex).thenReturn(0);
+  when(() => mock.audioErrors).thenAnswer((_) => audioErrors ?? const Stream.empty());
 
   return ProviderContainer(
     overrides: [
@@ -289,6 +294,47 @@ void main() {
 
       container.read(playerProvider.notifier).cancelSleepTimer();
       expect(container.read(playerProvider).sleepTimeLeft, isNull);
+    });
+
+    test('resets isLoading to false when audioErrors emits an AudioException', () async {
+      final errController = StreamController<AudioException>.broadcast();
+      addTearDown(errController.close);
+
+      final errContainer = _makeContainer(
+        mockHandler,
+        songRepo: mockSongRepo,
+        settingsRepo: mockSettingsRepo,
+        audioErrors: errController.stream,
+      );
+      addTearDown(errContainer.dispose);
+
+      final online = fakeSong(id: -10, filePath: 'youtube://err1', title: 'Online Track');
+      final completer = Completer<void>();
+      when(
+        () => mockHandler.playFromSong(
+          any(),
+          queue: any(named: 'queue'),
+          queueIndex: any(named: 'queueIndex'),
+          initialPosition: any(named: 'initialPosition'),
+          autoPlay: any(named: 'autoPlay'),
+        ),
+      ).thenAnswer((_) => completer.future);
+
+      final playFuture = errContainer.read(playerProvider.notifier).play(online);
+      expect(errContainer.read(playerProvider).isLoading, isTrue);
+
+      errController.add(
+        const AudioException(
+          'Could not load online stream',
+          type: AudioErrorType.network,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(errContainer.read(playerProvider).isLoading, isFalse);
+
+      completer.complete();
+      await playFuture;
     });
   });
 }

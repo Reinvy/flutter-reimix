@@ -123,6 +123,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
   StreamSubscription<MediaItem?>? _mediaItemSub;
   StreamSubscription<List<int>?>? _shuffleSub;
   StreamSubscription<int?>? _bitrateSub;
+  StreamSubscription<AudioException>? _errorSub;
   Timer? _sleepTimer;
   double? _originalVolume;
   DateTime _lastSessionSavedAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -219,9 +220,14 @@ class PlayerNotifier extends Notifier<PlayerState> {
       } catch (_) {}
 
       final trackChanged = prevSong != null && nextSong != null && prevSong.id != nextSong.id;
+      int? nextIndex;
+      try {
+        nextIndex = _handler.currentIndex;
+      } catch (_) {}
       state = state.copyWith(
         currentSong: nextSong,
         queue: handlerQueue ?? state.queue,
+        currentIndex: nextIndex ?? state.currentIndex,
         currentBitrate: bitrate,
         clearAbLoop: trackChanged,
       );
@@ -248,6 +254,13 @@ class PlayerNotifier extends Notifier<PlayerState> {
       });
     } catch (_) {}
 
+    try {
+      _errorSub = _handler.audioErrors.listen((_) {
+        if (!ref.mounted) return;
+        state = state.copyWith(isLoading: false);
+      });
+    } catch (_) {}
+
     ref.onDispose(() {
       _positionSub?.cancel();
       _durationSub?.cancel();
@@ -256,6 +269,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
       _mediaItemSub?.cancel();
       _shuffleSub?.cancel();
       _bitrateSub?.cancel();
+      _errorSub?.cancel();
       _sleepTimer?.cancel();
     });
 
@@ -357,7 +371,14 @@ class PlayerNotifier extends Notifier<PlayerState> {
       isLoading: true,
       clearAbLoop: true,
     );
-    await _handler.playFromSong(song, queue: effectiveQueue, queueIndex: safeIdx);
+    try {
+      await _handler.playFromSong(song, queue: effectiveQueue, queueIndex: safeIdx);
+    } catch (_) {
+      if (ref.mounted) {
+        state = state.copyWith(isLoading: false);
+      }
+      rethrow;
+    }
     _saveSessionNow();
   }
 

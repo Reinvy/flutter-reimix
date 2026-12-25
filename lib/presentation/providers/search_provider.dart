@@ -157,6 +157,7 @@ final searchResultsProvider = FutureProvider<SearchResults>((ref) async {
 
   final albumMap = <String, Album>{};
   for (final s in songsAll) {
+    if (s.isOnline) continue;
     final albumName = s.album?.trim();
     if (albumName != null && albumName.isNotEmpty && albumName.toLowerCase().contains(q)) {
       final existing = albumMap[albumName];
@@ -178,6 +179,7 @@ final searchResultsProvider = FutureProvider<SearchResults>((ref) async {
 
   final artistMap = <String, Artist>{};
   for (final s in songsAll) {
+    if (s.isOnline) continue;
     final artistName = s.artist?.trim();
     if (artistName != null && artistName.isNotEmpty && artistName.toLowerCase().contains(q)) {
       final existing = artistMap[artistName];

@@ -25,6 +25,7 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     mockOnlineRepo = MockOnlineMusicRepository();
+    when(() => mockOnlineRepo.isSongDownloaded(any())).thenAnswer((_) async => false);
     when(
       () => mockOnlineRepo.downloadSong(
         any(),
@@ -188,6 +189,29 @@ void main() {
 
       expect(attempts, 2);
       expect(notifier.isCompleted('fail1'), isTrue);
+    });
+
+    test('already downloaded song on disk completes without calling downloadSong', () async {
+      when(() => mockOnlineRepo.isSongDownloaded('already1')).thenAnswer((_) async => true);
+
+      final container = makeContainer();
+      addTearDown(container.dispose);
+
+      final notifier = container.read(downloadQueueProvider.notifier);
+      final s1 = fakeSong(id: -401, filePath: 'youtube://already1');
+
+      await notifier.download(s1);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(notifier.isCompleted('already1'), isTrue);
+      expect(container.read(downloadQueueProvider).containsKey('already1'), isFalse);
+      verifyNever(
+        () => mockOnlineRepo.downloadSong(
+          any(),
+          cancelToken: any(named: 'cancelToken'),
+          onProgress: any(named: 'onProgress'),
+        ),
+      );
     });
   });
 }
