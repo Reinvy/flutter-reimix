@@ -5,9 +5,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:rxdart/rxdart.dart';
 
+import 'package:reimix/domain/entities/app_settings_entity.dart';
 import 'package:reimix/domain/entities/song.dart';
+import 'package:reimix/presentation/providers/di_providers.dart';
 import 'package:reimix/presentation/providers/player_provider.dart';
 import 'package:reimix/presentation/screens/now_playing/now_playing_screen.dart';
+import 'package:reimix/presentation/screens/now_playing/widgets/waveform_seekbar.dart';
+import 'package:reimix/presentation/widgets/song_artwork.dart';
 
 import '../helpers/mock_repositories.dart';
 import '../helpers/test_fixtures.dart';
@@ -19,7 +23,11 @@ Widget _wrapNowPlaying(ProviderContainer container) {
   );
 }
 
-ProviderContainer _makeContainer(MockReimixAudioHandler handler, {bool isPlaying = true}) {
+ProviderContainer _makeContainer(
+  MockReimixAudioHandler handler,
+  MockSettingsRepository settingsRepo, {
+  bool isPlaying = true,
+}) {
   final playbackSubject = BehaviorSubject<PlaybackState>.seeded(PlaybackState(playing: isPlaying));
   when(() => handler.positionStream).thenAnswer((_) => const Stream.empty());
   when(() => handler.durationStream).thenAnswer((_) => const Stream.empty());
@@ -30,22 +38,34 @@ ProviderContainer _makeContainer(MockReimixAudioHandler handler, {bool isPlaying
   when(() => handler.currentBitrate).thenReturn(null);
   when(() => handler.currentIndex).thenReturn(0);
 
-  return ProviderContainer(overrides: [audioHandlerProvider.overrideWithValue(handler)]);
+  return ProviderContainer(
+    overrides: [
+      audioHandlerProvider.overrideWithValue(handler),
+      settingsRepositoryProvider.overrideWithValue(settingsRepo),
+    ],
+  );
 }
 
 void main() {
   late MockReimixAudioHandler mockHandler;
+  late MockSettingsRepository mockSettingsRepo;
   late ProviderContainer container;
 
   setUpAll(() {
     registerFallbackValue(song1);
     registerFallbackValue(<Song>[]);
     registerFallbackValue(Duration.zero);
+    registerFallbackValue(const AppSettingsEntity());
   });
 
   setUp(() {
+    SongArtwork.enablePlatformArtwork = false;
     mockHandler = MockReimixAudioHandler();
-    container = _makeContainer(mockHandler);
+    mockSettingsRepo = MockSettingsRepository();
+    when(() => mockSettingsRepo.getSettings()).thenReturn(const AppSettingsEntity());
+    when(() => mockSettingsRepo.saveSettings(any())).thenReturn(null);
+    when(() => mockSettingsRepo.updateSettings(any())).thenReturn(const AppSettingsEntity());
+    container = _makeContainer(mockHandler, mockSettingsRepo);
   });
 
   tearDown(() => container.dispose());
@@ -54,8 +74,6 @@ void main() {
     testWidgets('renders without crash when currentSong is null', (tester) async {
       await tester.pumpWidget(_wrapNowPlaying(container));
       await tester.pump();
-
-      // Should not throw; screen handles null gracefully
       expect(find.byType(NowPlayingScreen), findsOneWidget);
     });
   });
@@ -74,59 +92,37 @@ void main() {
       when(() => mockHandler.currentSong).thenReturn(song1);
     });
 
-    testWidgets('seekbar Slider widget is present', (tester) async {
+    testWidgets('WaveformSeekbar widget is present', (tester) async {
       await container.read(playerProvider.notifier).play(song1);
 
       await tester.pumpWidget(_wrapNowPlaying(container));
       await tester.pump();
-      // Give animations a frame to settle
       await tester.pump(const Duration(milliseconds: 100));
 
-      // At least one Slider is present (seekbar + optional volume slider)
-      expect(find.byType(Slider), findsAtLeastNWidgets(1));
+      expect(find.byType(WaveformSeekbar), findsOneWidget);
     });
 
-    testWidgets('song title is displayed', (tester) async {
+    testWidgets('song title and artist are displayed', (tester) async {
       await container.read(playerProvider.notifier).play(song1);
 
       await tester.pumpWidget(_wrapNowPlaying(container));
       await tester.pump();
 
       expect(find.text(song1.title), findsOneWidget);
-    });
-
-    testWidgets('artist name is displayed', (tester) async {
-      await container.read(playerProvider.notifier).play(song1);
-
-      await tester.pumpWidget(_wrapNowPlaying(container));
-      await tester.pump();
-
       expect(find.text(song1.artist!), findsOneWidget);
     });
 
-    testWidgets('slider drag calls seek on the player', (tester) async {
+    testWidgets('dragging WaveformSeekbar calls seek on the player', (tester) async {
       when(() => mockHandler.seek(any())).thenAnswer((_) async {});
 
-      // Give the song a known duration so sliderValue > 0
-      final songWithDuration = fakeSong(id: 1, durationMs: 180000); // 3 min
-      when(
-        () => mockHandler.playFromSong(
-          any(),
-          queue: any(named: 'queue'),
-          queueIndex: any(named: 'queueIndex'),
-          initialPosition: any(named: 'initialPosition'),
-          autoPlay: any(named: 'autoPlay'),
-        ),
-      ).thenAnswer((_) async {});
+      final songWithDuration = fakeSong(id: 1, durationMs: 180000);
       await container.read(playerProvider.notifier).play(songWithDuration);
 
       await tester.pumpWidget(_wrapNowPlaying(container));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      // Drag the first Slider (seekbar) from 0 to somewhere in the middle
-      final slider = find.byType(Slider).first;
-      await tester.drag(slider, const Offset(50, 0));
+      await tester.drag(find.byType(WaveformSeekbar), const Offset(80, 0));
       await tester.pump();
 
       verify(() => mockHandler.seek(any())).called(greaterThanOrEqualTo(1));
