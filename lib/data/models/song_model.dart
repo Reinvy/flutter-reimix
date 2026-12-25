@@ -24,4 +24,13 @@ class SongModel {
 
   @Property(type: PropertyType.date)
   late DateTime dateAdded;
+
+  // Additive Reimix 2.0 fields
+  int? mediaStoreId;
+
+  /// Serialized JSON array of MoodType names (e.g. '["calm","focus"]').
+  String moodTagsRaw = '[]';
+
+  /// True when the user edited metadata in-app so rescans do not overwrite it.
+  bool hasCustomMetadata = false;
 }

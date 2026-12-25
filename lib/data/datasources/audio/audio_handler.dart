@@ -5,11 +5,11 @@ import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 import '../../../core/errors/app_exceptions.dart';
 import '../../../domain/entities/song.dart';
-import '../../../main.dart' show objectBox;
+import '../../../domain/repositories/settings_repository.dart';
+import '../remote/youtube_datasource.dart';
 
 class _YtCacheEntry {
   final Uri uri;
@@ -39,7 +39,14 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
   List<Song> _queue = [];
   int _currentIndex = 0;
 
-  ReimixAudioHandler() {
+  final SettingsRepository? _settingsRepository;
+  final YoutubeDatasource _youtubeDatasource;
+
+  ReimixAudioHandler({
+    SettingsRepository? settingsRepository,
+    YoutubeDatasource? youtubeDatasource,
+  }) : _settingsRepository = settingsRepository,
+       _youtubeDatasource = youtubeDatasource ?? YoutubeDatasource() {
     _initAudioSession();
 
     // Forward just_audio events → audio_service playbackState
@@ -74,8 +81,8 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
       await session.configure(const AudioSessionConfiguration.music());
 
       session.interruptionEventStream.listen((event) {
-        final settings = objectBox.getSettings();
-        if (!settings.audioFocusPause) return; // Do not pause if disabled in settings
+        final shouldPause = _settingsRepository?.getSettings().audioFocusPause ?? true;
+        if (!shouldPause) return; // Do not pause if disabled in settings
 
         if (event.begin) {
           switch (event.type) {
@@ -163,113 +170,6 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
     );
   }
 
-  AudioStreamInfo _selectStream(StreamManifest manifest, String quality) {
-    final audioStreams = manifest.audioOnly.toList();
-    if (audioStreams.isEmpty) {
-      throw StateError('No audio streams available');
-    }
-    
-    // Sort by bitrate descending
-    audioStreams.sort((a, b) => b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond));
-    
-    switch (quality) {
-      case 'high':
-        return audioStreams.first; // Highest bitrate
-      case 'low':
-        return audioStreams.last; // Lowest bitrate
-      case 'medium':
-        // Find stream closest to 128kbps (128000 bps)
-        AudioStreamInfo best = audioStreams.first;
-        double minDiff = double.infinity;
-        for (final stream in audioStreams) {
-          final diff = (stream.bitrate.bitsPerSecond - 128000).abs().toDouble();
-          if (diff < minDiff) {
-            minDiff = diff;
-            best = stream;
-          }
-        }
-        return best;
-      case 'auto':
-      default:
-        return audioStreams.first;
-    }
-  }
-
-  void _startBackgroundCache(String videoId, AudioStreamInfo streamInfo) {
-    scheduleMicrotask(() async {
-      final yt = YoutubeExplode();
-      IOSink? fileSink;
-      try {
-        final docsDir = await getApplicationDocumentsDirectory();
-        final cacheDir = Directory('${docsDir.path}/yt_cache');
-        if (!await cacheDir.exists()) {
-          await cacheDir.create(recursive: true);
-        }
-
-        // Enforce LRU cache limit before downloading
-        await _enforceLruCacheLimit(cacheDir);
-
-        final tempFile = File('${cacheDir.path}/$videoId.temp');
-        final targetFile = File('${cacheDir.path}/$videoId.m4a');
-
-        if (await targetFile.exists()) return; // Already cached
-        if (await tempFile.exists()) await tempFile.delete();
-
-        final stream = yt.videos.streams.get(streamInfo);
-        fileSink = tempFile.openWrite();
-        await for (final chunk in stream) {
-          fileSink.add(chunk);
-        }
-        await fileSink.close();
-        fileSink = null;
-
-        await tempFile.rename(targetFile.path);
-      } catch (_) {
-        // Fail silently in background
-      } finally {
-        yt.close();
-        if (fileSink != null) {
-          try {
-            await fileSink.close();
-          } catch (_) {}
-        }
-      }
-    });
-  }
-
-  Future<void> _enforceLruCacheLimit(Directory cacheDir) async {
-    try {
-      final settings = objectBox.getSettings();
-      final maxBytes = settings.maxCacheSizeMb * 1024 * 1024;
-
-      final files = await cacheDir
-          .list()
-          .where((entity) => entity is File && entity.path.endsWith('.m4a'))
-          .cast<File>()
-          .toList();
-      
-      int totalSize = 0;
-      final fileStats = <File, DateTime>{};
-      for (final file in files) {
-        totalSize += await file.length();
-        fileStats[file] = await file.lastModified();
-      }
-
-      if (totalSize < maxBytes) return; // Under limit
-
-      // Sort oldest first
-      files.sort((a, b) => (fileStats[a] ?? DateTime.fromMillisecondsSinceEpoch(0))
-          .compareTo(fileStats[b] ?? DateTime.fromMillisecondsSinceEpoch(0)));
-
-      for (final file in files) {
-        if (totalSize < maxBytes) break;
-        final size = await file.length();
-        await file.delete();
-        totalSize -= size;
-      }
-    } catch (_) {}
-  }
-
   Future<Uri> _resolveAudioUri(String filePath) async {
     if (filePath.startsWith('youtube://')) {
       final videoId = filePath.replaceFirst('youtube://', '');
@@ -293,35 +193,15 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
       }
 
       // 3. Resolve online stream URL
-      final settings = objectBox.getSettings();
-      final quality = settings.streamingQuality;
-
-      final yt = YoutubeExplode();
-      try {
-        final manifest = await yt.videos.streams.getManifest(
-          videoId,
-          ytClients: [
-            YoutubeApiClient.androidVr,
-            YoutubeApiClient.safari,
-            YoutubeApiClient.android,
-            YoutubeApiClient.ios,
-          ],
-        );
-        final audioStream = _selectStream(manifest, quality);
-        final url = audioStream.url;
-        
-        _ytCache[videoId] = _YtCacheEntry(url, DateTime.now());
-        _currentBitrate = audioStream.bitrate.bitsPerSecond;
-        
-        // Start background download to disk cache
-        _startBackgroundCache(videoId, audioStream);
-        
-        return url;
-      } catch (e) {
-        throw AudioException('Failed to resolve YouTube audio stream for $videoId', cause: e);
-      } finally {
-        yt.close();
-      }
+      final quality = _settingsRepository?.getSettings().streamingQuality ?? 'auto';
+      final maxCacheSizeMb = _settingsRepository?.getSettings().maxCacheSizeMb ?? 500;
+      final (url, bitrate) = await _youtubeDatasource.resolveStreamUri(
+        videoId,
+        quality: quality,
+        maxCacheSizeMb: maxCacheSizeMb,
+      );
+      _currentBitrate = bitrate;
+      return url;
     }
     _currentBitrate = null; // Local song
     return Uri.parse(filePath);

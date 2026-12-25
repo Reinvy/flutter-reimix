@@ -1,14 +1,11 @@
 import '../entities/lyrics.dart';
 
-/// Abstract contract for fetching and caching lyrics.
+/// Abstract contract for fetching, sidecar-loading, editing, and caching lyrics.
 abstract class LyricsRepository {
-  /// Returns cached lyrics for [songId] if available, otherwise null.
   Future<Lyrics?> getCachedLyrics(int songId);
 
-  /// Fetches lyrics from the remote API for [title] + [artist].
-  ///
-  /// [durationSeconds] is used by LRCLIB to identify the correct track.
-  /// Returns null if no lyrics found.
+  Future<Lyrics?> loadLocalLrcFile(int songId, String audioFilePath);
+
   Future<Lyrics?> fetchLyrics({
     required int songId,
     required String title,
@@ -16,6 +13,9 @@ abstract class LyricsRepository {
     int? durationSeconds,
   });
 
-  /// Saves [lyrics] to local cache.
   Future<void> cacheLyrics(Lyrics lyrics);
+
+  Future<Lyrics> saveCustomLyrics(int songId, String rawText);
+
+  Future<void> clearCache();
 }

@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/errors/app_exceptions.dart';
 import '../../core/utils/notification_service.dart';
-import '../../main.dart' show libraryWasRebuilt;
+import '../../presentation/providers/di_providers.dart';
 import '../../presentation/providers/mood_provider.dart';
 import '../../presentation/providers/player_provider.dart';
 import '../../presentation/providers/error_log_provider.dart';
@@ -198,9 +198,9 @@ class _MainShellState extends ConsumerState<_MainShell> {
     // Initialise the notification service once for the whole app lifecycle.
     // This is a no-op if already initialised (singleton guard).
     NotificationService.instance.init();
-    if (libraryWasRebuilt) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (ref.read(libraryWasRebuiltProvider)) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('\u{1F5C4}\uFE0F Library rebuilt — please rescan your music.'),
@@ -208,8 +208,8 @@ class _MainShellState extends ConsumerState<_MainShell> {
             behavior: SnackBarBehavior.floating,
           ),
         );
-      });
-    }
+      }
+    });
   }
 
   @override

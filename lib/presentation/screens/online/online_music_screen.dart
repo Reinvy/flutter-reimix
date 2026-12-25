@@ -34,6 +34,13 @@ class _OnlineMusicScreenState extends ConsumerState<OnlineMusicScreen> {
     _focus.addListener(() {
       setState(() {});
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final trending = ref.read(youtubeTrendingProvider);
+      if (trending.value == null || trending.value!.isEmpty) {
+        ref.read(youtubeTrendingProvider.notifier).fetchTrending();
+      }
+    });
   }
 
   @override

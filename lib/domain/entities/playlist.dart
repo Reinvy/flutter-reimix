@@ -31,11 +31,12 @@ class Playlist {
     bool? isSmartPlaylist,
     String? smartPlaylistType,
     List<Song>? songs,
+    bool clearCoverImagePath = false,
   }) {
     return Playlist(
       id: id ?? this.id,
       name: name ?? this.name,
-      coverImagePath: coverImagePath ?? this.coverImagePath,
+      coverImagePath: clearCoverImagePath ? null : (coverImagePath ?? this.coverImagePath),
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       isSmartPlaylist: isSmartPlaylist ?? this.isSmartPlaylist,
@@ -45,8 +46,30 @@ class Playlist {
   }
 
   @override
-  bool operator ==(Object other) => identical(this, other) || (other is Playlist && other.id == id);
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! Playlist) return false;
+    if (other.id != id ||
+        other.name != name ||
+        other.coverImagePath != coverImagePath ||
+        other.isSmartPlaylist != isSmartPlaylist ||
+        other.smartPlaylistType != smartPlaylistType ||
+        other.songs.length != songs.length) {
+      return false;
+    }
+    for (int i = 0; i < songs.length; i++) {
+      if (other.songs[i].id != songs[i].id) return false;
+    }
+    return true;
+  }
 
   @override
-  int get hashCode => id.hashCode;
+  int get hashCode => Object.hash(
+    id,
+    name,
+    coverImagePath,
+    isSmartPlaylist,
+    smartPlaylistType,
+    Object.hashAll(songs.map((s) => s.id)),
+  );
 }

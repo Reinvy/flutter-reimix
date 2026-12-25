@@ -26,7 +26,7 @@ final _entities = <obx_int.ModelEntity>[
   obx_int.ModelEntity(
     id: const obx_int.IdUid(1, 345115524638201753),
     name: 'AppSettings',
-    lastPropertyId: const obx_int.IdUid(15, 2454883274542257889),
+    lastPropertyId: const obx_int.IdUid(30, 5238227979866474813),
     flags: 0,
     properties: <obx_int.ModelProperty>[
       obx_int.ModelProperty(
@@ -119,6 +119,96 @@ final _entities = <obx_int.ModelEntity>[
         type: 6,
         flags: 0,
       ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(16, 9001804303252756959),
+        name: 'localeCode',
+        type: 9,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(17, 1772733782665109482),
+        name: 'equalizerPreset',
+        type: 9,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(18, 9141600352014317853),
+        name: 'equalizerBandLevelsRaw',
+        type: 9,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(19, 8918951228420680145),
+        name: 'loudnessGainMb',
+        type: 6,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(20, 4503982594011874962),
+        name: 'playbackSpeed',
+        type: 8,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(21, 5178936182498826768),
+        name: 'playbackPitch',
+        type: 8,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(22, 7522377443247874585),
+        name: 'lastSongPath',
+        type: 9,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(23, 5455924844743965526),
+        name: 'lastQueuePathsRaw',
+        type: 9,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(24, 1648621122254484436),
+        name: 'lastPositionMs',
+        type: 6,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(25, 2901743115070030959),
+        name: 'restoreLastSession',
+        type: 1,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(26, 7613143833165921417),
+        name: 'vinylModeEnabled',
+        type: 1,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(27, 3687267768932180881),
+        name: 'visualizerMode',
+        type: 9,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(28, 5916008280232583681),
+        name: 'pomodoroFocusMinutes',
+        type: 6,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(29, 1108307236418074795),
+        name: 'pomodoroBreakMinutes',
+        type: 6,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(30, 5238227979866474813),
+        name: 'pomodoroCompletedSessions',
+        type: 6,
+        flags: 0,
+      ),
     ],
     relations: <obx_int.ModelRelation>[],
     backlinks: <obx_int.ModelBacklink>[],
@@ -190,7 +280,7 @@ final _entities = <obx_int.ModelEntity>[
   obx_int.ModelEntity(
     id: const obx_int.IdUid(3, 5057035137856442187),
     name: 'SongModel',
-    lastPropertyId: const obx_int.IdUid(15, 6426577670695010055),
+    lastPropertyId: const obx_int.IdUid(18, 4576529740206462675),
     flags: 0,
     properties: <obx_int.ModelProperty>[
       obx_int.ModelProperty(
@@ -281,6 +371,24 @@ final _entities = <obx_int.ModelEntity>[
         id: const obx_int.IdUid(15, 6426577670695010055),
         name: 'dateAdded',
         type: 10,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(16, 8669850931251970366),
+        name: 'mediaStoreId',
+        type: 6,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(17, 6489183676106194935),
+        name: 'moodTagsRaw',
+        type: 9,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(18, 4576529740206462675),
+        name: 'hasCustomMetadata',
+        type: 1,
         flags: 0,
       ),
     ],
@@ -439,7 +547,19 @@ obx_int.ModelDefinition getObjectBoxModel() {
           object.excludedFoldersRaw,
         );
         final streamingQualityOffset = fbb.writeString(object.streamingQuality);
-        fbb.startTable(16);
+        final localeCodeOffset = fbb.writeString(object.localeCode);
+        final equalizerPresetOffset = fbb.writeString(object.equalizerPreset);
+        final equalizerBandLevelsRawOffset = fbb.writeString(
+          object.equalizerBandLevelsRaw,
+        );
+        final lastSongPathOffset = object.lastSongPath == null
+            ? null
+            : fbb.writeString(object.lastSongPath!);
+        final lastQueuePathsRawOffset = fbb.writeString(
+          object.lastQueuePathsRaw,
+        );
+        final visualizerModeOffset = fbb.writeString(object.visualizerMode);
+        fbb.startTable(31);
         fbb.addInt64(0, object.id);
         fbb.addOffset(1, themeModeOffset);
         fbb.addOffset(2, activeMoodOffset);
@@ -455,6 +575,21 @@ obx_int.ModelDefinition getObjectBoxModel() {
         fbb.addBool(12, object.audioFocusPause);
         fbb.addOffset(13, streamingQualityOffset);
         fbb.addInt64(14, object.maxCacheSizeMb);
+        fbb.addOffset(15, localeCodeOffset);
+        fbb.addOffset(16, equalizerPresetOffset);
+        fbb.addOffset(17, equalizerBandLevelsRawOffset);
+        fbb.addInt64(18, object.loudnessGainMb);
+        fbb.addFloat64(19, object.playbackSpeed);
+        fbb.addFloat64(20, object.playbackPitch);
+        fbb.addOffset(21, lastSongPathOffset);
+        fbb.addOffset(22, lastQueuePathsRawOffset);
+        fbb.addInt64(23, object.lastPositionMs);
+        fbb.addBool(24, object.restoreLastSession);
+        fbb.addBool(25, object.vinylModeEnabled);
+        fbb.addOffset(26, visualizerModeOffset);
+        fbb.addInt64(27, object.pomodoroFocusMinutes);
+        fbb.addInt64(28, object.pomodoroBreakMinutes);
+        fbb.addInt64(29, object.pomodoroCompletedSessions);
         fbb.finish(fbb.endTable());
         return object.id;
       },
@@ -531,6 +666,78 @@ obx_int.ModelDefinition getObjectBoxModel() {
             buffer,
             rootOffset,
             32,
+            0,
+          )
+          ..localeCode = const fb.StringReader(
+            asciiOptimization: true,
+          ).vTableGet(buffer, rootOffset, 34, '')
+          ..equalizerPreset = const fb.StringReader(
+            asciiOptimization: true,
+          ).vTableGet(buffer, rootOffset, 36, '')
+          ..equalizerBandLevelsRaw = const fb.StringReader(
+            asciiOptimization: true,
+          ).vTableGet(buffer, rootOffset, 38, '')
+          ..loudnessGainMb = const fb.Int64Reader().vTableGet(
+            buffer,
+            rootOffset,
+            40,
+            0,
+          )
+          ..playbackSpeed = const fb.Float64Reader().vTableGet(
+            buffer,
+            rootOffset,
+            42,
+            0,
+          )
+          ..playbackPitch = const fb.Float64Reader().vTableGet(
+            buffer,
+            rootOffset,
+            44,
+            0,
+          )
+          ..lastSongPath = const fb.StringReader(
+            asciiOptimization: true,
+          ).vTableGetNullable(buffer, rootOffset, 46)
+          ..lastQueuePathsRaw = const fb.StringReader(
+            asciiOptimization: true,
+          ).vTableGet(buffer, rootOffset, 48, '')
+          ..lastPositionMs = const fb.Int64Reader().vTableGet(
+            buffer,
+            rootOffset,
+            50,
+            0,
+          )
+          ..restoreLastSession = const fb.BoolReader().vTableGet(
+            buffer,
+            rootOffset,
+            52,
+            false,
+          )
+          ..vinylModeEnabled = const fb.BoolReader().vTableGet(
+            buffer,
+            rootOffset,
+            54,
+            false,
+          )
+          ..visualizerMode = const fb.StringReader(
+            asciiOptimization: true,
+          ).vTableGet(buffer, rootOffset, 56, '')
+          ..pomodoroFocusMinutes = const fb.Int64Reader().vTableGet(
+            buffer,
+            rootOffset,
+            58,
+            0,
+          )
+          ..pomodoroBreakMinutes = const fb.Int64Reader().vTableGet(
+            buffer,
+            rootOffset,
+            60,
+            0,
+          )
+          ..pomodoroCompletedSessions = const fb.Int64Reader().vTableGet(
+            buffer,
+            rootOffset,
+            62,
             0,
           );
 
@@ -633,7 +840,8 @@ obx_int.ModelDefinition getObjectBoxModel() {
         final albumArtPathOffset = object.albumArtPath == null
             ? null
             : fbb.writeString(object.albumArtPath!);
-        fbb.startTable(16);
+        final moodTagsRawOffset = fbb.writeString(object.moodTagsRaw);
+        fbb.startTable(19);
         fbb.addInt64(0, object.id);
         fbb.addOffset(1, filePathOffset);
         fbb.addOffset(2, titleOffset);
@@ -649,6 +857,9 @@ obx_int.ModelDefinition getObjectBoxModel() {
         fbb.addInt64(12, object.lastPlayedAt?.millisecondsSinceEpoch);
         fbb.addInt64(13, object.totalListenedMs);
         fbb.addInt64(14, object.dateAdded.millisecondsSinceEpoch);
+        fbb.addInt64(15, object.mediaStoreId);
+        fbb.addOffset(16, moodTagsRawOffset);
+        fbb.addBool(17, object.hasCustomMetadata);
         fbb.finish(fbb.endTable());
         return object.id;
       },
@@ -719,6 +930,20 @@ obx_int.ModelDefinition getObjectBoxModel() {
           )
           ..dateAdded = DateTime.fromMillisecondsSinceEpoch(
             const fb.Int64Reader().vTableGet(buffer, rootOffset, 32, 0),
+          )
+          ..mediaStoreId = const fb.Int64Reader().vTableGetNullable(
+            buffer,
+            rootOffset,
+            34,
+          )
+          ..moodTagsRaw = const fb.StringReader(
+            asciiOptimization: true,
+          ).vTableGet(buffer, rootOffset, 36, '')
+          ..hasCustomMetadata = const fb.BoolReader().vTableGet(
+            buffer,
+            rootOffset,
+            38,
+            false,
           );
 
         return object;
@@ -891,6 +1116,80 @@ class AppSettings_ {
   static final maxCacheSizeMb = obx.QueryIntegerProperty<AppSettings>(
     _entities[0].properties[14],
   );
+
+  /// See [AppSettings.localeCode].
+  static final localeCode = obx.QueryStringProperty<AppSettings>(
+    _entities[0].properties[15],
+  );
+
+  /// See [AppSettings.equalizerPreset].
+  static final equalizerPreset = obx.QueryStringProperty<AppSettings>(
+    _entities[0].properties[16],
+  );
+
+  /// See [AppSettings.equalizerBandLevelsRaw].
+  static final equalizerBandLevelsRaw = obx.QueryStringProperty<AppSettings>(
+    _entities[0].properties[17],
+  );
+
+  /// See [AppSettings.loudnessGainMb].
+  static final loudnessGainMb = obx.QueryIntegerProperty<AppSettings>(
+    _entities[0].properties[18],
+  );
+
+  /// See [AppSettings.playbackSpeed].
+  static final playbackSpeed = obx.QueryDoubleProperty<AppSettings>(
+    _entities[0].properties[19],
+  );
+
+  /// See [AppSettings.playbackPitch].
+  static final playbackPitch = obx.QueryDoubleProperty<AppSettings>(
+    _entities[0].properties[20],
+  );
+
+  /// See [AppSettings.lastSongPath].
+  static final lastSongPath = obx.QueryStringProperty<AppSettings>(
+    _entities[0].properties[21],
+  );
+
+  /// See [AppSettings.lastQueuePathsRaw].
+  static final lastQueuePathsRaw = obx.QueryStringProperty<AppSettings>(
+    _entities[0].properties[22],
+  );
+
+  /// See [AppSettings.lastPositionMs].
+  static final lastPositionMs = obx.QueryIntegerProperty<AppSettings>(
+    _entities[0].properties[23],
+  );
+
+  /// See [AppSettings.restoreLastSession].
+  static final restoreLastSession = obx.QueryBooleanProperty<AppSettings>(
+    _entities[0].properties[24],
+  );
+
+  /// See [AppSettings.vinylModeEnabled].
+  static final vinylModeEnabled = obx.QueryBooleanProperty<AppSettings>(
+    _entities[0].properties[25],
+  );
+
+  /// See [AppSettings.visualizerMode].
+  static final visualizerMode = obx.QueryStringProperty<AppSettings>(
+    _entities[0].properties[26],
+  );
+
+  /// See [AppSettings.pomodoroFocusMinutes].
+  static final pomodoroFocusMinutes = obx.QueryIntegerProperty<AppSettings>(
+    _entities[0].properties[27],
+  );
+
+  /// See [AppSettings.pomodoroBreakMinutes].
+  static final pomodoroBreakMinutes = obx.QueryIntegerProperty<AppSettings>(
+    _entities[0].properties[28],
+  );
+
+  /// See [AppSettings.pomodoroCompletedSessions].
+  static final pomodoroCompletedSessions =
+      obx.QueryIntegerProperty<AppSettings>(_entities[0].properties[29]);
 }
 
 /// [PlaylistModel] entity fields to define ObjectBox queries.
@@ -1016,6 +1315,21 @@ class SongModel_ {
   /// See [SongModel.dateAdded].
   static final dateAdded = obx.QueryDateProperty<SongModel>(
     _entities[2].properties[14],
+  );
+
+  /// See [SongModel.mediaStoreId].
+  static final mediaStoreId = obx.QueryIntegerProperty<SongModel>(
+    _entities[2].properties[15],
+  );
+
+  /// See [SongModel.moodTagsRaw].
+  static final moodTagsRaw = obx.QueryStringProperty<SongModel>(
+    _entities[2].properties[16],
+  );
+
+  /// See [SongModel.hasCustomMetadata].
+  static final hasCustomMetadata = obx.QueryBooleanProperty<SongModel>(
+    _entities[2].properties[17],
   );
 }
 

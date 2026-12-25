@@ -1,15 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../data/repositories_impl/lyrics_repository_impl.dart';
 import '../../domain/entities/lyrics.dart';
 import '../../domain/entities/song.dart';
-import '../../main.dart' show objectBox;
+import '../../domain/repositories/lyrics_repository.dart';
+import 'di_providers.dart';
 
-// ── Repository Provider ───────────────────────────────────────────────────────
-
-final lyricsRepositoryProvider = Provider<LyricsRepositoryImpl>((_) {
-  return LyricsRepositoryImpl(objectBox);
-});
+export 'di_providers.dart' show lyricsRepositoryProvider;
 
 // ── Lyrics Notifier ───────────────────────────────────────────────────────────
 
@@ -38,7 +34,7 @@ class LyricsNotifier extends Notifier<LyricsState> {
   @override
   LyricsState build() => const LyricsState();
 
-  LyricsRepositoryImpl get _repo => ref.read(lyricsRepositoryProvider);
+  LyricsRepository get _repo => ref.read(lyricsRepositoryProvider);
 
   /// Loads lyrics for [song], first from cache, then from LRCLIB if not found.
   Future<void> loadLyrics(Song song) async {

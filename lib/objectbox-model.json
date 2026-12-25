@@ -5,7 +5,7 @@
   "entities": [
     {
       "id": "1:345115524638201753",
-      "lastPropertyId": "15:2454883274542257889",
+      "lastPropertyId": "30:5238227979866474813",
       "name": "AppSettings",
       "properties": [
         {
@@ -83,6 +83,81 @@
           "id": "15:2454883274542257889",
           "name": "maxCacheSizeMb",
           "type": 6
+        },
+        {
+          "id": "16:9001804303252756959",
+          "name": "localeCode",
+          "type": 9
+        },
+        {
+          "id": "17:1772733782665109482",
+          "name": "equalizerPreset",
+          "type": 9
+        },
+        {
+          "id": "18:9141600352014317853",
+          "name": "equalizerBandLevelsRaw",
+          "type": 9
+        },
+        {
+          "id": "19:8918951228420680145",
+          "name": "loudnessGainMb",
+          "type": 6
+        },
+        {
+          "id": "20:4503982594011874962",
+          "name": "playbackSpeed",
+          "type": 8
+        },
+        {
+          "id": "21:5178936182498826768",
+          "name": "playbackPitch",
+          "type": 8
+        },
+        {
+          "id": "22:7522377443247874585",
+          "name": "lastSongPath",
+          "type": 9
+        },
+        {
+          "id": "23:5455924844743965526",
+          "name": "lastQueuePathsRaw",
+          "type": 9
+        },
+        {
+          "id": "24:1648621122254484436",
+          "name": "lastPositionMs",
+          "type": 6
+        },
+        {
+          "id": "25:2901743115070030959",
+          "name": "restoreLastSession",
+          "type": 1
+        },
+        {
+          "id": "26:7613143833165921417",
+          "name": "vinylModeEnabled",
+          "type": 1
+        },
+        {
+          "id": "27:3687267768932180881",
+          "name": "visualizerMode",
+          "type": 9
+        },
+        {
+          "id": "28:5916008280232583681",
+          "name": "pomodoroFocusMinutes",
+          "type": 6
+        },
+        {
+          "id": "29:1108307236418074795",
+          "name": "pomodoroBreakMinutes",
+          "type": 6
+        },
+        {
+          "id": "30:5238227979866474813",
+          "name": "pomodoroCompletedSessions",
+          "type": 6
         }
       ],
       "relations": []
@@ -144,7 +219,7 @@
     },
     {
       "id": "3:5057035137856442187",
-      "lastPropertyId": "15:6426577670695010055",
+      "lastPropertyId": "18:4576529740206462675",
       "name": "SongModel",
       "properties": [
         {
@@ -222,6 +297,21 @@
           "id": "15:6426577670695010055",
           "name": "dateAdded",
           "type": 10
+        },
+        {
+          "id": "16:8669850931251970366",
+          "name": "mediaStoreId",
+          "type": 6
+        },
+        {
+          "id": "17:6489183676106194935",
+          "name": "moodTagsRaw",
+          "type": 9
+        },
+        {
+          "id": "18:4576529740206462675",
+          "name": "hasCustomMetadata",
+          "type": 1
         }
       ],
       "relations": []

@@ -1,14 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../main.dart' show objectBox;
+import 'di_providers.dart';
 
 /// Controls the app-wide ThemeMode (light / dark / system).
-/// Persists the selection to ObjectBox [AppSettings].
+/// Persists the selection via [SettingsRepository].
 class ThemeModeNotifier extends Notifier<ThemeMode> {
   @override
   ThemeMode build() {
-    final settings = objectBox.getSettings();
+    final settings = ref.read(settingsRepositoryProvider).getSettings();
     return switch (settings.themeMode) {
       'light' => ThemeMode.light,
       'dark' => ThemeMode.dark,
@@ -18,13 +18,14 @@ class ThemeModeNotifier extends Notifier<ThemeMode> {
 
   void setTheme(ThemeMode mode) {
     state = mode;
-    final settings = objectBox.getSettings();
-    settings.themeMode = switch (mode) {
+    final modeStr = switch (mode) {
       ThemeMode.light => 'light',
       ThemeMode.dark => 'dark',
       ThemeMode.system => 'system',
     };
-    objectBox.settingsBox.put(settings);
+    try {
+      ref.read(settingsRepositoryProvider).updateSettings((s) => s.copyWith(themeMode: modeStr));
+    } catch (_) {}
   }
 }
 

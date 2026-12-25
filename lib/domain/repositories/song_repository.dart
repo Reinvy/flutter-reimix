@@ -1,31 +1,39 @@
-import '../entities/song.dart';
+import '../../core/theme/mood_theme.dart';
 import '../entities/album.dart';
 import '../entities/artist.dart';
+import '../entities/song.dart';
 
 /// Abstract contract for all song-related data operations.
 abstract class SongRepository {
-  /// Returns all songs currently stored in the local database.
   Future<List<Song>> getAllSongs();
 
-  /// Scans device MediaStore, persists new songs, and returns the full list.
   Future<List<Song>> scanAndSave();
 
-  /// Returns songs filtered by the given [artist] name.
   Future<List<Song>> getSongsByArtist(String artist);
 
-  /// Returns songs filtered by the given [album] name.
   Future<List<Song>> getSongsByAlbum(String album);
 
-  /// Toggles the favorite flag on the song with [songId] and returns the
-  /// updated [Song].
+  Future<Song?> getSongByFilePath(String filePath);
+
+  /// Inserts or updates a song by [Song.filePath] (safe for online tracks).
+  Future<Song> upsertSong(Song song);
+
   Future<Song> toggleFavorite(int songId);
 
-  /// Live stream that emits the full song list whenever the database changes.
+  Future<Song> updateMoodTags(int songId, List<MoodType> tags);
+
+  Future<Song> updateMetadata(
+    int songId, {
+    required String title,
+    String? artist,
+    String? album,
+    String? genre,
+    int? year,
+  });
+
   Stream<List<Song>> watchAllSongs();
 
-  /// Returns a deduplicated list of all albums derived from stored songs.
   Future<List<Album>> getAllAlbums();
 
-  /// Returns a deduplicated list of all artists derived from stored songs.
   Future<List<Artist>> getAllArtists();
 }

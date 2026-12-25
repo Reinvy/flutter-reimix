@@ -12,7 +12,7 @@ import '../../../core/constants/app_dimensions.dart';
 import '../../../core/constants/app_strings.dart';
 import '../../../core/constants/app_text_styles.dart';
 import '../../../core/theme/mood_theme.dart';
-import '../../../main.dart' show objectBox;
+import '../../providers/di_providers.dart';
 import '../../providers/mood_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../widgets/glassmorphic_card.dart';
@@ -42,7 +42,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   void _loadScanSettings() {
-    final settings = objectBox.getSettings();
+    final settings = ref.read(settingsRepositoryProvider).getSettings();
     setState(() {
       _scanMinDuration = settings.scanMinDurationSeconds;
       _excludedFolders = List<String>.from(settings.excludedFolders);
@@ -111,23 +111,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   void _saveStreamingQuality(String val) {
     setState(() => _streamingQuality = val);
-    final settings = objectBox.getSettings();
-    settings.streamingQuality = val;
-    objectBox.settingsBox.put(settings);
+    ref.read(settingsRepositoryProvider).updateSettings((s) => s.copyWith(streamingQuality: val));
   }
 
   void _saveMaxCacheSize(int val) {
     setState(() => _maxCacheSizeMb = val);
-    final settings = objectBox.getSettings();
-    settings.maxCacheSizeMb = val;
-    objectBox.settingsBox.put(settings);
+    ref.read(settingsRepositoryProvider).updateSettings((s) => s.copyWith(maxCacheSizeMb: val));
   }
 
   void _saveScanMinDuration(int value) {
     setState(() => _scanMinDuration = value);
-    final settings = objectBox.getSettings();
-    settings.scanMinDurationSeconds = value;
-    objectBox.settingsBox.put(settings);
+    ref
+        .read(settingsRepositoryProvider)
+        .updateSettings((s) => s.copyWith(scanMinDurationSeconds: value));
   }
 
   void _addExcludedFolder(String path) {
@@ -137,18 +133,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         _excludedFolders.add(path);
       }
     });
-    final settings = objectBox.getSettings();
-    settings.excludedFolders = _excludedFolders;
-    objectBox.settingsBox.put(settings);
+    ref
+        .read(settingsRepositoryProvider)
+        .updateSettings((s) => s.copyWith(excludedFolders: List<String>.from(_excludedFolders)));
   }
 
   void _removeExcludedFolder(String path) {
     setState(() {
       _excludedFolders.remove(path);
     });
-    final settings = objectBox.getSettings();
-    settings.excludedFolders = _excludedFolders;
-    objectBox.settingsBox.put(settings);
+    ref
+        .read(settingsRepositoryProvider)
+        .updateSettings((s) => s.copyWith(excludedFolders: List<String>.from(_excludedFolders)));
   }
 
   Future<void> _loadPackageInfo() async {
@@ -163,9 +159,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   void _setAudioFocusPause(bool value) {
     setState(() => _audioFocusPause = value);
-    final settings = objectBox.getSettings();
-    settings.audioFocusPause = value;
-    objectBox.settingsBox.put(settings);
+    ref.read(settingsRepositoryProvider).updateSettings((s) => s.copyWith(audioFocusPause: value));
   }
 
   @override

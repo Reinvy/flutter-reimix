@@ -1,28 +1,28 @@
+import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:rxdart/rxdart.dart';
-import 'package:audio_service/audio_service.dart';
 
 import 'package:reimix/core/constants/app_strings.dart';
 import 'package:reimix/core/theme/mood_theme.dart';
-import 'package:reimix/data/models/stats_model.dart';
+import 'package:reimix/domain/entities/app_settings_entity.dart';
+import 'package:reimix/presentation/providers/di_providers.dart';
 import 'package:reimix/presentation/providers/mood_provider.dart';
-import 'package:reimix/presentation/providers/player_provider.dart';
 import 'package:reimix/presentation/screens/home/home_screen.dart';
-import 'package:reimix/main.dart' as app;
 
 import '../helpers/mock_repositories.dart';
 
 late MockReimixAudioHandler mockHandler;
+late MockSettingsRepository mockSettingsRepo;
 
-/// Wraps [HomeScreen] with the providers it needs (no router navigation required).
 Widget _wrapHome({MoodType initialMood = MoodType.calm}) {
   return ProviderScope(
     overrides: [
       moodProvider.overrideWith(() => MoodNotifier(initialMood)),
       audioHandlerProvider.overrideWithValue(mockHandler),
+      settingsRepositoryProvider.overrideWithValue(mockSettingsRepo),
     ],
     child: const MaterialApp(home: HomeScreen()),
   );
@@ -30,30 +30,21 @@ Widget _wrapHome({MoodType initialMood = MoodType.calm}) {
 
 void main() {
   setUpAll(() {
-    registerFallbackValue(AppSettings());
+    registerFallbackValue(const AppSettingsEntity());
   });
 
-  late MockObjectBoxDatasource mockDb;
-  late MockAppSettingsBox mockSettingsBox;
-
   setUp(() {
-    mockSettingsBox = MockAppSettingsBox();
-    mockDb = MockObjectBoxDatasource();
+    mockSettingsRepo = MockSettingsRepository();
     mockHandler = MockReimixAudioHandler();
 
-    final settings = AppSettings();
-    when(() => mockDb.getSettings()).thenReturn(settings);
-    when(() => mockDb.settingsBox).thenReturn(mockSettingsBox);
-    when(() => mockSettingsBox.put(any())).thenReturn(1);
+    when(() => mockSettingsRepo.getSettings()).thenReturn(const AppSettingsEntity());
+    when(() => mockSettingsRepo.updateSettings(any())).thenReturn(const AppSettingsEntity());
 
     final playbackSubject = BehaviorSubject<PlaybackState>.seeded(PlaybackState());
     when(() => mockHandler.positionStream).thenAnswer((_) => const Stream.empty());
     when(() => mockHandler.playingStream).thenAnswer((_) => const Stream.empty());
     when(() => mockHandler.playbackState).thenAnswer((_) => playbackSubject);
     when(() => mockHandler.mediaItem).thenAnswer((_) => BehaviorSubject<MediaItem?>.seeded(null));
-
-    // Inject into the global so MoodNotifier.setMood doesn't throw.
-    app.objectBox = mockDb;
   });
 
   group('MoodSelector – rendering', () {
@@ -75,6 +66,7 @@ void main() {
         overrides: [
           moodProvider.overrideWith(() => MoodNotifier(MoodType.calm)),
           audioHandlerProvider.overrideWithValue(mockHandler),
+          settingsRepositoryProvider.overrideWithValue(mockSettingsRepo),
         ],
       );
       addTearDown(container.dispose);
@@ -87,7 +79,6 @@ void main() {
       );
       await tester.pump();
 
-      // Tap the sad chip
       await tester.ensureVisible(find.text(AppStrings.moodSad));
       await tester.tap(find.text(AppStrings.moodSad));
       await tester.pump();
@@ -100,6 +91,7 @@ void main() {
         overrides: [
           moodProvider.overrideWith(() => MoodNotifier(MoodType.calm)),
           audioHandlerProvider.overrideWithValue(mockHandler),
+          settingsRepositoryProvider.overrideWithValue(mockSettingsRepo),
         ],
       );
       addTearDown(container.dispose);

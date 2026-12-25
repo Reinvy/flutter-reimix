@@ -1,16 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
-import '../../data/models/song_model.dart';
+import '../../domain/entities/online_playlist.dart';
 import '../../domain/entities/song.dart';
-import '../../main.dart' show objectBox;
+import '../../domain/repositories/online_music_repository.dart';
+import 'di_providers.dart';
 import 'library_provider.dart';
+
+export '../../domain/entities/online_playlist.dart';
 
 // ── YouTube Search Notifier ──────────────────────────────────────────────────
 
@@ -23,32 +23,14 @@ class YoutubeSearchNotifier extends Notifier<AsyncValue<List<Song>>> {
       state = const AsyncValue.data([]);
       return;
     }
-
     state = const AsyncValue.loading();
-    final yt = YoutubeExplode();
     try {
-      final results = await yt.search.search(query);
+      final songs = await ref.read(onlineMusicRepositoryProvider).searchSongs(query);
       if (!ref.mounted) return;
-      final songs = results.map((video) {
-        final id = -video.id.value.hashCode.abs();
-        return Song(
-          id: id,
-          filePath: 'youtube://${video.id.value}',
-          title: video.title,
-          artist: video.author,
-          album: 'YouTube Stream',
-          durationMs: video.duration?.inMilliseconds ?? 0,
-          albumArtPath: video.thumbnails.highResUrl,
-          dateAdded: DateTime.now(),
-        );
-      }).toList();
-
       state = AsyncValue.data(songs);
     } catch (e, stack) {
       if (!ref.mounted) return;
       state = AsyncValue.error(e, stack);
-    } finally {
-      yt.close();
     }
   }
 }
@@ -61,6 +43,7 @@ final youtubeSearchProvider =
 class DownloadQueueNotifier extends Notifier<Map<String, double>> {
   final List<Song> _downloadQueue = [];
   final Set<String> _activeDownloads = {};
+  final Map<String, DownloadCancelToken> _cancelTokens = {};
   final Map<String, String> _speeds = {};
   final Map<String, String> _etas = {};
 
@@ -117,107 +100,45 @@ class DownloadQueueNotifier extends Notifier<Map<String, double>> {
   Future<bool> download(Song song, [WidgetRef? widgetRef]) async {
     final videoId = song.filePath.replaceFirst('youtube://', '');
     if (state.containsKey(videoId)) return false;
-
     _enqueue(song);
     return true;
   }
 
-  void _startDownload(Song song) async {
+  void cancel(String videoId) {
+    _cancelTokens[videoId]?.cancel();
+    _downloadQueue.removeWhere((s) => s.filePath == 'youtube://$videoId');
+    _activeDownloads.remove(videoId);
+    _speeds.remove(videoId);
+    _etas.remove(videoId);
+    if (ref.mounted) {
+      final updated = Map<String, double>.from(state)..remove(videoId);
+      state = updated;
+    }
+    _saveQueue();
+  }
+
+  Future<void> _startDownload(Song song) async {
     final videoId = song.filePath.replaceFirst('youtube://', '');
-    final yt = YoutubeExplode();
-    IOSink? fileSink;
+    final token = DownloadCancelToken();
+    _cancelTokens[videoId] = token;
 
     try {
-      final manifest = await yt.videos.streamsClient.getManifest(videoId);
-      final audioStream = manifest.audioOnly.withHighestBitrate();
-      final totalBytes = audioStream.size.totalBytes;
-
-      final docsDir = await getApplicationDocumentsDirectory();
-      final downloadsDir = Directory('${docsDir.path}/Downloads');
-      if (!await downloadsDir.exists()) {
-        await downloadsDir.create(recursive: true);
-      }
-
-      final localPath = '${downloadsDir.path}/youtube_$videoId.m4a';
-      final file = File(localPath);
-      if (await file.exists()) {
-        await file.delete();
-      }
-
-      final stream = yt.videos.streamsClient.get(audioStream);
-      fileSink = file.openWrite();
-
-      int downloadedBytes = 0;
-      final startTime = DateTime.now();
-      var lastUpdateTime = DateTime.now();
-
-      await for (final chunk in stream) {
-        fileSink.add(chunk);
-        downloadedBytes += chunk.length;
-
-        final now = DateTime.now();
-        final deltaMs = now.difference(lastUpdateTime).inMilliseconds;
-
-        if (deltaMs >= 500 || downloadedBytes == totalBytes) {
-          final progress = downloadedBytes / totalBytes;
-          final timeSinceStart = now.difference(startTime).inMilliseconds;
-          final averageSpeedBps =
-              timeSinceStart > 0 ? (downloadedBytes / (timeSinceStart / 1000)) : 0.0;
-
-          if (averageSpeedBps > 1024 * 1024) {
-            _speeds[videoId] = '${(averageSpeedBps / (1024 * 1024)).toStringAsFixed(1)} MB/s';
-          } else {
-            _speeds[videoId] = '${(averageSpeedBps / 1024).toStringAsFixed(0)} KB/s';
-          }
-
-          if (averageSpeedBps > 0) {
-            final remainingBytes = totalBytes - downloadedBytes;
-            final remainingSeconds = (remainingBytes / averageSpeedBps).round();
-            final minutes = remainingSeconds ~/ 60;
-            final seconds = remainingSeconds % 60;
-            _etas[videoId] =
-                '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
-          } else {
-            _etas[videoId] = '--:--';
-          }
-
+      final repo = ref.read(onlineMusicRepositoryProvider);
+      await repo.downloadSong(
+        song,
+        cancelToken: token,
+        onProgress: (p) {
+          _speeds[videoId] = p.speedLabel;
+          _etas[videoId] = p.etaLabel;
           if (ref.mounted) {
-            state = {...state, videoId: progress};
+            state = {...state, videoId: p.progress};
           }
-          lastUpdateTime = now;
-        }
-      }
-
-      await fileSink.close();
-      fileSink = null;
-
-      final model = SongModel()
-        ..filePath = file.path
-        ..title = song.title
-        ..artist = song.artist
-        ..album = 'YouTube Download'
-        ..durationMs = song.durationMs
-        ..albumArtPath = song.albumArtPath
-        ..dateAdded = DateTime.now();
-
-      objectBox.songBox.put(model);
+        },
+      );
     } catch (_) {
-      try {
-        final docsDir = await getApplicationDocumentsDirectory();
-        final localPath = '${docsDir.path}/Downloads/youtube_$videoId.m4a';
-        final file = File(localPath);
-        if (await file.exists()) {
-          await file.delete();
-        }
-      } catch (_) {}
+      // Handled gracefully; surfaced in Phase 8 Download Manager
     } finally {
-      yt.close();
-      if (fileSink != null) {
-        try {
-          await fileSink.close();
-        } catch (_) {}
-      }
-
+      _cancelTokens.remove(videoId);
       _speeds.remove(videoId);
       _etas.remove(videoId);
       _activeDownloads.remove(videoId);
@@ -236,36 +157,32 @@ class DownloadQueueNotifier extends Notifier<Map<String, double>> {
           state = {...state, nextVideoId: 0.0};
         }
         _saveQueue();
-        _startDownload(nextSong);
+        unawaited(_startDownload(nextSong));
       }
     }
   }
 
-  Map<String, dynamic> _songToMap(Song song) {
-    return {
-      'id': song.id,
-      'filePath': song.filePath,
-      'title': song.title,
-      'artist': song.artist,
-      'album': song.album,
-      'durationMs': song.durationMs,
-      'albumArtPath': song.albumArtPath,
-      'dateAdded': song.dateAdded.toIso8601String(),
-    };
-  }
+  Map<String, dynamic> _songToMap(Song song) => {
+    'id': song.id,
+    'filePath': song.filePath,
+    'title': song.title,
+    'artist': song.artist,
+    'album': song.album,
+    'durationMs': song.durationMs,
+    'albumArtPath': song.albumArtPath,
+    'dateAdded': song.dateAdded.toIso8601String(),
+  };
 
-  Song _mapToSong(Map<String, dynamic> map) {
-    return Song(
-      id: map['id'] as int,
-      filePath: map['filePath'] as String,
-      title: map['title'] as String,
-      artist: map['artist'] as String?,
-      album: map['album'] as String?,
-      durationMs: map['durationMs'] as int,
-      albumArtPath: map['albumArtPath'] as String?,
-      dateAdded: DateTime.tryParse(map['dateAdded'] as String) ?? DateTime.now(),
-    );
-  }
+  Song _mapToSong(Map<String, dynamic> map) => Song(
+    id: map['id'] as int,
+    filePath: map['filePath'] as String,
+    title: map['title'] as String,
+    artist: map['artist'] as String?,
+    album: map['album'] as String?,
+    durationMs: map['durationMs'] as int,
+    albumArtPath: map['albumArtPath'] as String?,
+    dateAdded: DateTime.tryParse(map['dateAdded'] as String) ?? DateTime.now(),
+  );
 }
 
 final downloadQueueProvider =
@@ -336,16 +253,13 @@ class OnlineSuggestNotifier extends Notifier<AsyncValue<List<String>>> {
       return;
     }
     state = const AsyncValue.loading();
-    final yt = YoutubeExplode();
     try {
-      final suggestions = await yt.search.getQuerySuggestions(query);
+      final suggestions = await ref.read(onlineMusicRepositoryProvider).getSearchSuggestions(query);
       if (!ref.mounted) return;
       state = AsyncValue.data(suggestions);
     } catch (e, stack) {
       if (!ref.mounted) return;
       state = AsyncValue.error(e, stack);
-    } finally {
-      yt.close();
     }
   }
 
@@ -357,21 +271,7 @@ class OnlineSuggestNotifier extends Notifier<AsyncValue<List<String>>> {
 final onlineSuggestProvider =
     NotifierProvider<OnlineSuggestNotifier, AsyncValue<List<String>>>(OnlineSuggestNotifier.new);
 
-// ── Online Playlist Model & Search Notifier ──────────────────────────────────
-
-class OnlinePlaylist {
-  final String id;
-  final String title;
-  final int videoCount;
-  final String thumbnailUrl;
-
-  OnlinePlaylist({
-    required this.id,
-    required this.title,
-    required this.videoCount,
-    required this.thumbnailUrl,
-  });
-}
+// ── Online Playlist Search Notifier ──────────────────────────────────────────
 
 class YoutubePlaylistSearchNotifier extends Notifier<AsyncValue<List<OnlinePlaylist>>> {
   @override
@@ -383,27 +283,13 @@ class YoutubePlaylistSearchNotifier extends Notifier<AsyncValue<List<OnlinePlayl
       return;
     }
     state = const AsyncValue.loading();
-    final yt = YoutubeExplode();
     try {
-      final results = await yt.search.searchContent(query, filter: TypeFilters.playlist);
+      final playlists = await ref.read(onlineMusicRepositoryProvider).searchPlaylists(query);
       if (!ref.mounted) return;
-      final playlists = results
-          .whereType<SearchPlaylist>()
-          .map(
-            (res) => OnlinePlaylist(
-              id: res.id.value,
-              title: res.title,
-              videoCount: res.videoCount,
-              thumbnailUrl: res.thumbnails.isNotEmpty ? res.thumbnails.first.url.toString() : '',
-            ),
-          )
-          .toList();
       state = AsyncValue.data(playlists);
     } catch (e, stack) {
       if (!ref.mounted) return;
       state = AsyncValue.error(e, stack);
-    } finally {
-      yt.close();
     }
   }
 
@@ -419,62 +305,25 @@ final youtubePlaylistSearchProvider =
 
 // ── Playlist Videos Provider ──────────────────────────────────────────────────
 
-final playlistVideosProvider = FutureProvider.family<List<Song>, String>((ref, playlistId) async {
-  final yt = YoutubeExplode();
-  try {
-    final videos = await yt.playlists.getVideos(playlistId).toList();
-    return videos.map((video) {
-      final id = -video.id.value.hashCode.abs();
-      return Song(
-        id: id,
-        filePath: 'youtube://${video.id.value}',
-        title: video.title,
-        artist: video.author,
-        album: 'YouTube Stream',
-        durationMs: video.duration?.inMilliseconds ?? 0,
-        albumArtPath: video.thumbnails.highResUrl,
-        dateAdded: DateTime.now(),
-      );
-    }).toList();
-  } finally {
-    yt.close();
-  }
+final playlistVideosProvider = FutureProvider.family<List<Song>, String>((ref, playlistId) {
+  return ref.read(onlineMusicRepositoryProvider).getPlaylistVideos(playlistId);
 });
 
 // ── YouTube Trending Music Notifier ──────────────────────────────────────────
 
 class YoutubeTrendingNotifier extends Notifier<AsyncValue<List<Song>>> {
   @override
-  AsyncValue<List<Song>> build() {
-    scheduleMicrotask(fetchTrending);
-    return const AsyncValue.data([]);
-  }
+  AsyncValue<List<Song>> build() => const AsyncValue.data([]);
 
   Future<void> fetchTrending() async {
     state = const AsyncValue.loading();
-    final yt = YoutubeExplode();
     try {
-      final results = await yt.search.search('Trending Music');
+      final songs = await ref.read(onlineMusicRepositoryProvider).getTrendingMusic();
       if (!ref.mounted) return;
-      final songs = results.map((video) {
-        final id = -video.id.value.hashCode.abs();
-        return Song(
-          id: id,
-          filePath: 'youtube://${video.id.value}',
-          title: video.title,
-          artist: video.author,
-          album: 'YouTube Stream',
-          durationMs: video.duration?.inMilliseconds ?? 0,
-          albumArtPath: video.thumbnails.highResUrl,
-          dateAdded: DateTime.now(),
-        );
-      }).toList();
       state = AsyncValue.data(songs);
     } catch (e, stack) {
       if (!ref.mounted) return;
       state = AsyncValue.error(e, stack);
-    } finally {
-      yt.close();
     }
   }
 }

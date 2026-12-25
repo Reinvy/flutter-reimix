@@ -1,29 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../data/datasources/local/media_store_datasource.dart';
-import '../../data/datasources/local/objectbox_datasource.dart';
-import '../../data/repositories_impl/song_repository_impl.dart';
-import '../../data/repositories_impl/stats_repository_impl.dart';
 import '../../domain/entities/album.dart';
 import '../../domain/entities/artist.dart';
 import '../../domain/entities/song.dart';
-import '../../main.dart' show objectBox;
+import 'di_providers.dart';
 
-// ── Datasource & repository providers ────────────────────────────────────────
-
-final _objectBoxProvider = Provider<ObjectBoxDatasource>((_) => objectBox);
-
-final mediaStoreDatasourceProvider = Provider<MediaStoreDatasource>((ref) {
-  return MediaStoreDatasource(ref.read(_objectBoxProvider));
-});
-
-final songRepositoryProvider = Provider<SongRepositoryImpl>((ref) {
-  return SongRepositoryImpl(ref.read(mediaStoreDatasourceProvider), ref.read(_objectBoxProvider));
-});
-
-final statsRepositoryProvider = Provider<StatsRepositoryImpl>((ref) {
-  return StatsRepositoryImpl(ref.read(_objectBoxProvider));
-});
+export 'di_providers.dart'
+    show mediaStoreDatasourceProvider, songRepositoryProvider, statsRepositoryProvider;
 
 // ── Library notifier ─────────────────────────────────────────────────────────
 

@@ -6,8 +6,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/errors/app_exceptions.dart';
 import '../../data/datasources/audio/audio_handler.dart';
 import '../../domain/entities/song.dart';
-import '../../main.dart' show audioHandler;
+import 'di_providers.dart';
 import 'library_provider.dart';
+
+export 'di_providers.dart' show audioHandlerProvider;
 
 // ── Enums ─────────────────────────────────────────────────────────────────────
 
@@ -344,8 +346,6 @@ class PlayerNotifier extends Notifier<PlayerState> {
 }
 
 // ── Provider ──────────────────────────────────────────────────────────────────
-
-final audioHandlerProvider = Provider<ReimixAudioHandler>((_) => audioHandler);
 
 final playerProvider = NotifierProvider<PlayerNotifier, PlayerState>(PlayerNotifier.new);
 
