@@ -1,175 +1,184 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_dimensions.dart';
-import '../../../core/constants/app_strings.dart';
 import '../../../core/constants/app_text_styles.dart';
+import '../../../core/l10n/app_localizations.dart';
 import '../../../core/router/app_router.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/mood_theme.dart';
+import '../../../domain/entities/playlist.dart';
 import '../../../domain/entities/song.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/mood_provider.dart';
 import '../../providers/player_provider.dart';
+import '../../providers/playlist_provider.dart';
+import '../../widgets/ambient_mood_background.dart';
 import '../../widgets/glassmorphic_card.dart';
-import '../../widgets/song_list_tile.dart';
+import '../../widgets/marquee_text.dart';
+import '../../widgets/reimix_dialog.dart';
+import '../../widgets/reimix_section_header.dart';
+import '../../widgets/song_artwork.dart';
 
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
 
-  String _greeting() {
+  String _greeting(AppLocalizations l10n) {
     final hour = DateTime.now().hour;
-    if (hour < 12) return AppStrings.goodMorning;
-    if (hour < 17) return AppStrings.goodAfternoon;
-    return AppStrings.goodEvening;
+    if (hour < 12) return l10n.goodMorning;
+    if (hour < 17) return l10n.goodAfternoon;
+    return l10n.goodEvening;
   }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final textColor = isDark ? AppColorsDark.onBackground : AppColorsLight.onBackground;
-    final subtextColor = isDark ? AppColorsDark.subtext : AppColorsLight.subtext;
-    final bgColor = isDark ? AppColorsDark.background : AppColorsLight.background;
-
-    // Mood-specific styles
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
     final selectedMood = ref.watch(moodProvider);
     final moodColors = MoodTheme.of(selectedMood);
-    final moodBg = moodColors.backgroundFor(Theme.of(context).brightness);
-    final moodAccent = moodColors.accent;
-
-    // Retrieve active and recently played songs to determine spotlight
-    final playerState = ref.watch(playerProvider);
 
     return Scaffold(
-      backgroundColor: bgColor,
-      body: Container(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [moodBg.withAlpha(200), bgColor],
-            stops: const [0.0, 0.6],
-          ),
-        ),
+      body: AmbientMoodBackground(
+        mood: selectedMood,
         child: SafeArea(
+          bottom: false,
           child: CustomScrollView(
             physics: const BouncingScrollPhysics(),
             slivers: [
-              // ── Header ──────────────────────────────────────────────────────
+              // ── Editorial Header ──────────────────────────────────────────
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(
                   AppDimensions.screenPaddingH,
-                  AppDimensions.sp20,
+                  AppDimensions.sp16,
                   AppDimensions.screenPaddingH,
                   AppDimensions.sp12,
                 ),
                 sliver: SliverToBoxAdapter(
                   child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            Text(
+                              _greeting(l10n),
+                              style: AppTextStyles.headlineLarge(color: colors.textPrimary),
+                            ),
+                            const SizedBox(height: 4),
                             Row(
                               children: [
-                                Text(
-                                  _greeting(),
-                                  style: AppTextStyles.headlineLarge(color: textColor),
-                                ),
-                                const SizedBox(width: 8),
                                 Container(
                                   width: 8,
                                   height: 8,
                                   decoration: BoxDecoration(
-                                    color: moodAccent,
+                                    color: moodColors.accent,
                                     shape: BoxShape.circle,
                                     boxShadow: [
                                       BoxShadow(
-                                        color: moodAccent.withAlpha(150),
-                                        blurRadius: 6,
-                                        spreadRadius: 2,
+                                        color: moodColors.accent.withValues(alpha: 0.7),
+                                        blurRadius: 8,
                                       ),
                                     ],
                                   ),
                                 ),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    '${l10n.moodName(selectedMood)} • ${l10n.homeSubtitle}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTextStyles.bodyMedium(color: colors.textSecondary),
+                                  ),
+                                ),
                               ],
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              AppStrings.homeSubtitle,
-                              style: AppTextStyles.bodyMedium(color: subtextColor),
                             ),
                           ],
                         ),
                       ),
-                      IconButton(
-                        icon: const FaIcon(FontAwesomeIcons.gear),
-                        color: subtextColor,
-                        iconSize: 18,
-                        onPressed: () => context.push(AppRoutes.settings),
+                      const SizedBox(width: 8),
+                      _HeaderActionIcon(
+                        tooltip: l10n.stats,
+                        icon: FontAwesomeIcons.chartSimple,
+                        onTap: () => context.push(AppRoutes.stats),
+                      ),
+                      const SizedBox(width: 8),
+                      _HeaderActionIcon(
+                        tooltip: l10n.focusMode,
+                        icon: FontAwesomeIcons.spa,
+                        onTap: () => context.push(AppRoutes.focusMode),
+                      ),
+                      const SizedBox(width: 8),
+                      _HeaderActionIcon(
+                        tooltip: l10n.settings,
+                        icon: FontAwesomeIcons.gear,
+                        onTap: () => context.push(AppRoutes.settings),
                       ),
                     ],
                   ),
                 ),
               ),
 
-              // ── Spotlight Hero Card ─────────────────────────────────────────
+              // ── Live Now Playing Spotlight ────────────────────────────────
+              const SliverToBoxAdapter(child: _SpotlightCard()),
+
+              // ── Mood Studio Strip ─────────────────────────────────────────
               SliverToBoxAdapter(
-                child: _AnimatedSpotlight(
-                  song: playerState.currentSong,
-                  isPlaying: playerState.isPlaying,
-                  accentColor: moodAccent,
+                child: ReimixSectionHeader(title: l10n.chooseYourMood),
+              ),
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.only(bottom: AppDimensions.sp16),
+                  child: _MoodPillStrip(),
                 ),
               ),
 
-              // ── Mood Carousel ───────────────────────────────────────────────
-              const _SectionHeader(title: 'Choose Your Mood'),
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: AppDimensions.sp24),
-                  child: _MoodChips(),
-                ),
+              // ── 2-Column Bento Quick Actions ──────────────────────────────
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
+                sliver: SliverToBoxAdapter(child: _BentoQuickActions(mood: selectedMood)),
               ),
 
-              // ── Recently Played ─────────────────────────────────────────────
-              _SectionHeader(
-                title: AppStrings.recentlyPlayed,
-                onSeeAll: () => context.go(AppRoutes.library),
-              ),
+              // ── Jump Back In (Recently Played Square Cards) ───────────────
               SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: AppDimensions.sp24),
-                  child: _RecentlyPlayedRow(),
+                child: ReimixSectionHeader(
+                  title: l10n.jumpBackIn,
+                  actionLabel: l10n.seeAll,
+                  onAction: () => context.go('/playlists/smart/recently_played'),
                 ),
               ),
+              const SliverToBoxAdapter(child: _JumpBackInRow()),
 
-              // ── Favorites ───────────────────────────────────────────────────
-              _SectionHeader(
-                title: AppStrings.yourFavorites,
-                onSeeAll: () => context.go(AppRoutes.library),
-              ),
+              // ── Quick Picks (2-Column Compact Track Cards) ────────────────
               SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: AppDimensions.sp24),
-                  child: _FavoritesRow(),
+                child: ReimixSectionHeader(
+                  title: l10n.yourFavorites,
+                  actionLabel: l10n.seeAll,
+                  onAction: () => context.go('/playlists/smart/favorites'),
                 ),
               ),
+              const SliverToBoxAdapter(child: _FavoritesQuickPicks()),
 
-              // ── Playlists ───────────────────────────────────────────────────
-              _SectionHeader(
-                title: AppStrings.yourPlaylists,
-                onSeeAll: () => context.go(AppRoutes.playlists),
-              ),
+              // ── Smart & User Playlists ────────────────────────────────────
               SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 180), // spacer for bottom nav bar
-                  child: _PlaylistsRow(),
+                child: ReimixSectionHeader(
+                  title: l10n.yourPlaylists,
+                  actionLabel: l10n.seeAll,
+                  onAction: () => context.go(AppRoutes.playlists),
                 ),
               ),
+              const SliverToBoxAdapter(child: _HomePlaylistsRow()),
+
+              // ── Added This Week ───────────────────────────────────────────
+              const SliverToBoxAdapter(child: _AddedThisWeekSection()),
+
+              // ── Rediscover (Never Played) ─────────────────────────────────
+              const SliverToBoxAdapter(child: _RediscoverSection()),
+
+              const SliverToBoxAdapter(child: SizedBox(height: 190)),
             ],
           ),
         ),
@@ -178,116 +187,394 @@ class HomeScreen extends ConsumerWidget {
   }
 }
 
-// ── Mood Chips Carousel ───────────────────────────────────────────────────────
-
-class _MoodChips extends ConsumerWidget {
-  static const _moods = [
-    (MoodType.calm, AppStrings.moodCalm, FontAwesomeIcons.mugHot, 'Relaxing'),
-    (MoodType.sad, AppStrings.moodSad, FontAwesomeIcons.cloudRain, 'Melancholic'),
-    (MoodType.energetic, AppStrings.moodEnergetic, FontAwesomeIcons.bolt, 'High Energy'),
-    (MoodType.night, AppStrings.moodNight, FontAwesomeIcons.moon, 'Night Vibes'),
-    (MoodType.focus, AppStrings.moodFocus, FontAwesomeIcons.brain, 'Concentrate'),
-  ];
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final selected = ref.watch(moodProvider);
-    final accentColor = Theme.of(context).colorScheme.tertiary;
-
-    return SizedBox(
-      height: 125,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
-        itemCount: _moods.length,
-        separatorBuilder: (_, _) => const SizedBox(width: AppDimensions.sp12),
-        itemBuilder: (context, i) {
-          final (moodType, label, icon, subtitle) = _moods[i];
-          final isSelected = selected == moodType;
-          return _MoodCard(
-            moodType: moodType,
-            label: label,
-            subtitle: subtitle,
-            icon: icon,
-            isSelected: isSelected,
-            accentColor: accentColor,
-            onTap: () => ref.read(moodProvider.notifier).setMood(moodType),
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _MoodCard extends StatelessWidget {
-  final MoodType moodType;
-  final String label;
-  final String subtitle;
+class _HeaderActionIcon extends StatelessWidget {
+  final String tooltip;
   final FaIconData icon;
-  final bool isSelected;
-  final Color accentColor;
   final VoidCallback onTap;
 
-  const _MoodCard({
-    required this.moodType,
-    required this.label,
-    required this.subtitle,
+  const _HeaderActionIcon({
+    required this.tooltip,
     required this.icon,
-    required this.isSelected,
-    required this.accentColor,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor = isDark ? AppColorsDark.surface : AppColorsLight.surface;
-    final textColor = isDark ? AppColorsDark.onBackground : AppColorsLight.onBackground;
+    final colors = ReimixThemeColors.of(context);
+    return Tooltip(
+      message: tooltip,
+      child: GlassmorphicCard(
+        width: 40,
+        height: 40,
+        borderRadius: 14,
+        enableBlur: false,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(14),
+          child: Center(child: FaIcon(icon, size: 15, color: colors.textPrimary)),
+        ),
+      ),
+    );
+  }
+}
 
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedScale(
-        duration: const Duration(milliseconds: 200),
-        scale: isSelected ? 1.05 : 1.0,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 300),
-          width: 120,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: isSelected ? accentColor : surfaceColor,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: isSelected ? accentColor : accentColor.withAlpha(40),
-              width: 1,
-            ),
-            boxShadow: isSelected
-                ? [
-                    BoxShadow(
-                      color: accentColor.withAlpha(80),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
+// ── Spotlight Card (granular select) ─────────────────────────────────────────
+
+class _SpotlightCard extends ConsumerWidget {
+  const _SpotlightCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final song = ref.watch(playerProvider.select((s) => s.currentSong));
+    if (song == null) return const SizedBox.shrink();
+
+    final isPlaying = ref.watch(playerProvider.select((s) => s.isPlaying));
+    final colors = ReimixThemeColors.of(context);
+    final l10n = context.l10n;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppDimensions.screenPaddingH,
+        AppDimensions.sp4,
+        AppDimensions.screenPaddingH,
+        AppDimensions.sp8,
+      ),
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(24),
+          boxShadow: [
+            BoxShadow(color: colors.cardShadow, blurRadius: 22, offset: const Offset(0, 8)),
+          ],
+        ),
+        child: GlassmorphicCard(
+          borderRadius: 24,
+          padding: const EdgeInsets.all(14),
+          child: InkWell(
+            onTap: () => context.push(AppRoutes.nowPlaying),
+            borderRadius: BorderRadius.circular(20),
+            child: Row(
+              children: [
+                SongArtwork.fromSong(song, size: 70, borderRadius: 18, accentColor: colors.accent),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: colors.accent.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          l10n.nowPlayingBadge,
+                          style: AppTextStyles.labelSmall(color: colors.accent).copyWith(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.8,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      MarqueeText(
+                        song.title,
+                        style: AppTextStyles.titleMedium(color: colors.textPrimary).copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      Text(
+                        song.artist ?? l10n.unknownArtist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyles.bodySmall(color: colors.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Material(
+                  color: colors.accent,
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: () {
+                      if (isPlaying) {
+                        ref.read(playerProvider.notifier).pause();
+                      } else {
+                        ref.read(playerProvider.notifier).resume();
+                      }
+                    },
+                    child: SizedBox(
+                      width: 44,
+                      height: 44,
+                      child: Center(
+                        child: FaIcon(
+                          isPlaying ? FontAwesomeIcons.pause : FontAwesomeIcons.play,
+                          color: Colors.white,
+                          size: 16,
+                        ),
+                      ),
                     ),
-                  ]
-                : [],
+                  ),
+                ),
+              ],
+            ),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              FaIcon(icon, color: isSelected ? Colors.white : accentColor, size: 20),
-              const SizedBox(height: 8),
-              Text(
-                label,
-                style: AppTextStyles.titleMedium(
-                  color: isSelected ? Colors.white : textColor,
-                ).copyWith(fontWeight: FontWeight.w700, fontSize: 14),
+        ),
+      ),
+    );
+  }
+}
+
+// ── Mood Pill Strip ──────────────────────────────────────────────────────────
+
+class _MoodPillStrip extends ConsumerWidget {
+  const _MoodPillStrip();
+
+  static const _moodIcons = {
+    MoodType.calm: FontAwesomeIcons.mugHot,
+    MoodType.sad: FontAwesomeIcons.cloudRain,
+    MoodType.energetic: FontAwesomeIcons.bolt,
+    MoodType.night: FontAwesomeIcons.moon,
+    MoodType.focus: FontAwesomeIcons.brain,
+  };
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final selected = ref.watch(moodProvider);
+    final colors = ReimixThemeColors.of(context);
+
+    return SizedBox(
+      height: 112,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
+        itemCount: MoodType.values.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 12),
+        itemBuilder: (context, i) {
+          final mood = MoodType.values[i];
+          final moodColors = MoodTheme.of(mood);
+          final isSelected = selected == mood;
+
+          return GestureDetector(
+            onTap: () {
+              HapticFeedback.selectionClick();
+              ref.read(moodProvider.notifier).setMood(mood);
+            },
+            child: AnimatedScale(
+              duration: const Duration(milliseconds: 200),
+              scale: isSelected ? 1.04 : 1.0,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 280),
+                width: 122,
+                padding: const EdgeInsets.all(13),
+                decoration: BoxDecoration(
+                  gradient: isSelected ? moodColors.primaryGradient : null,
+                  color: isSelected ? null : colors.glassFill,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(
+                    color: isSelected ? Colors.transparent : colors.glassBorder,
+                    width: 1,
+                  ),
+                  boxShadow: isSelected
+                      ? [
+                          BoxShadow(
+                            color: moodColors.accent.withValues(alpha: 0.36),
+                            blurRadius: 16,
+                            offset: const Offset(0, 6),
+                          ),
+                        ]
+                      : [],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? Colors.white.withValues(alpha: 0.24)
+                            : moodColors.accent.withValues(alpha: 0.14),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Center(
+                        child: FaIcon(
+                          _moodIcons[mood],
+                          size: 15,
+                          color: isSelected ? Colors.white : moodColors.accent,
+                        ),
+                      ),
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          l10n.moodName(mood),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTextStyles.titleMedium(
+                            color: isSelected ? Colors.white : colors.textPrimary,
+                          ).copyWith(fontWeight: FontWeight.w800, fontSize: 14),
+                        ),
+                        Text(
+                          l10n.moodSubtitle(mood),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTextStyles.labelSmall(
+                            color: isSelected
+                                ? Colors.white.withValues(alpha: 0.85)
+                                : colors.textSecondary,
+                          ).copyWith(fontSize: 10.5),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 2),
-              Text(
-                subtitle,
-                style: AppTextStyles.bodyMedium(
-                  color: isSelected ? Colors.white.withAlpha(200) : textColor.withAlpha(150),
-                ).copyWith(fontSize: 10),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+// ── 2-Column Bento Quick Actions ─────────────────────────────────────────────
+
+class _BentoQuickActions extends ConsumerWidget {
+  final MoodType mood;
+  const _BentoQuickActions({required this.mood});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final moodColors = MoodTheme.of(mood);
+    final colors = ReimixThemeColors.of(context);
+    final tagged = ref.watch(moodSongsProvider(mood)).value ?? const <Song>[];
+    final allSongs = ref.watch(libraryProvider).value ?? const <Song>[];
+    final mixPool = tagged.isNotEmpty ? tagged : allSongs;
+
+    return Row(
+      children: [
+        Expanded(
+          child: _BentoCard(
+            title: l10n.moodMixTitle(mood),
+            subtitle: l10n.songsCount(mixPool.length),
+            icon: FontAwesomeIcons.wandMagicSparkles,
+            gradient: moodColors.primaryGradient,
+            onTap: () {
+              if (mixPool.isEmpty) return;
+              final shuffled = List<Song>.from(mixPool)..shuffle();
+              ref.read(playerProvider.notifier).play(shuffled.first, queue: shuffled, index: 0);
+            },
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: _BentoCard(
+            title: l10n.quickShuffle,
+            subtitle: l10n.quickShuffleSub,
+            icon: FontAwesomeIcons.shuffle,
+            fillColor: colors.glassFill,
+            borderColor: colors.glassBorder,
+            textColor: colors.textPrimary,
+            subtextColor: colors.textSecondary,
+            iconColor: colors.accent,
+            onTap: () {
+              if (allSongs.isEmpty) return;
+              final shuffled = List<Song>.from(allSongs)..shuffle();
+              ref.read(playerProvider.notifier).play(shuffled.first, queue: shuffled, index: 0);
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _BentoCard extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final FaIconData icon;
+  final Gradient? gradient;
+  final Color? fillColor;
+  final Color? borderColor;
+  final Color textColor;
+  final Color subtextColor;
+  final Color iconColor;
+  final VoidCallback onTap;
+
+  const _BentoCard({
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    this.gradient,
+    this.fillColor,
+    this.borderColor,
+    this.textColor = Colors.white,
+    this.subtextColor = Colors.white70,
+    this.iconColor = Colors.white,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(20),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          height: 82,
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            gradient: gradient,
+            color: fillColor,
+            borderRadius: BorderRadius.circular(20),
+            border: borderColor != null ? Border.all(color: borderColor!, width: 1) : null,
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: gradient != null
+                      ? Colors.white.withValues(alpha: 0.22)
+                      : iconColor.withValues(alpha: 0.14),
+                  shape: BoxShape.circle,
+                ),
+                child: Center(child: FaIcon(icon, size: 16, color: iconColor)),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.titleMedium(color: textColor).copyWith(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.labelSmall(color: subtextColor).copyWith(fontSize: 11),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -297,138 +584,160 @@ class _MoodCard extends StatelessWidget {
   }
 }
 
-// ── Section Header ────────────────────────────────────────────────────────────
+// ── Jump Back In (Square Art Cards) ──────────────────────────────────────────
 
-class _SectionHeader extends ConsumerWidget {
-  final String title;
-  final VoidCallback? onSeeAll;
-
-  const _SectionHeader({required this.title, this.onSeeAll});
+class _JumpBackInRow extends ConsumerWidget {
+  const _JumpBackInRow();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final textColor = isDark ? AppColorsDark.onBackground : AppColorsLight.onBackground;
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
+    final recentAsync = ref.watch(recentlyPlayedProvider);
 
-    final selectedMood = ref.watch(moodProvider);
-    final accentColor = MoodTheme.of(selectedMood).accent;
-
-    return SliverToBoxAdapter(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          AppDimensions.screenPaddingH,
-          AppDimensions.sp16,
-          AppDimensions.screenPaddingH,
-          AppDimensions.sp12,
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 4,
-                  height: 16,
-                  decoration: BoxDecoration(
-                    color: accentColor,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  title,
-                  style: AppTextStyles.titleLarge(
-                    color: textColor,
-                  ).copyWith(fontWeight: FontWeight.w800),
-                ),
-              ],
+    return recentAsync.when(
+      loading: () => const _SquareRowSkeleton(),
+      error: (_, _) => const SizedBox.shrink(),
+      data: (songs) {
+        if (songs.isEmpty) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
+            child: Text(
+              l10n.noSongsPlayedYet,
+              style: AppTextStyles.bodyMedium(color: colors.textSecondary),
             ),
-            if (onSeeAll != null)
-              GestureDetector(
-                onTap: onSeeAll,
-                child: Text(
-                  AppStrings.seeAll,
-                  style: AppTextStyles.bodyMedium(
-                    color: accentColor,
-                  ).copyWith(fontWeight: FontWeight.w600),
-                ),
-              ),
-          ],
+          );
+        }
+        return _SquareSongsCarousel(songs: songs);
+      },
+    );
+  }
+}
+
+class _FavoritesQuickPicks extends ConsumerWidget {
+  const _FavoritesQuickPicks();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
+    final favAsync = ref.watch(favoritesProvider);
+
+    return favAsync.when(
+      loading: () => const SizedBox(height: 68),
+      error: (_, _) => const SizedBox.shrink(),
+      data: (songs) {
+        if (songs.isEmpty) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
+            child: Text(
+              l10n.noFavorites,
+              style: AppTextStyles.bodyMedium(color: colors.textSecondary),
+            ),
+          );
+        }
+        return _CompactTrackGridCarousel(songs: songs);
+      },
+    );
+  }
+}
+
+class _AddedThisWeekSection extends ConsumerWidget {
+  const _AddedThisWeekSection();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final songs = ref.watch(addedThisWeekProvider).value ?? const <Song>[];
+    if (songs.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ReimixSectionHeader(
+          title: context.l10n.addedThisWeek,
+          actionLabel: context.l10n.seeAll,
+          onAction: () => context.go('/playlists/smart/added_this_week'),
         ),
-      ),
+        _SquareSongsCarousel(songs: songs.take(12).toList()),
+      ],
     );
   }
 }
 
-// ── Recently Played Row ───────────────────────────────────────────────────────
+class _RediscoverSection extends ConsumerWidget {
+  const _RediscoverSection();
 
-class _RecentlyPlayedRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final asyncSongs = ref.watch(recentlyPlayedProvider);
-
-    return asyncSongs.when(
-      loading: () => const _HorizontalSongSkeleton(),
-      error: (_, _) => const SizedBox.shrink(),
-      data: (songs) {
-        if (songs.isEmpty) {
-          return Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
-            child: Text(AppStrings.noSongsPlayedYet, style: AppTextStyles.bodyMedium()),
-          );
-        }
-        return _HorizontalSongList(songs: songs);
-      },
+    final songs = ref.watch(neverPlayedProvider).value ?? const <Song>[];
+    if (songs.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ReimixSectionHeader(
+          title: context.l10n.rediscover,
+          actionLabel: context.l10n.seeAll,
+          onAction: () => context.go('/playlists/smart/never_played'),
+        ),
+        _CompactTrackGridCarousel(songs: songs.take(12).toList()),
+      ],
     );
   }
 }
 
-// ── Favorites Row ────────────────────────────────────────────────────────────
-
-class _FavoritesRow extends ConsumerWidget {
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final asyncSongs = ref.watch(favoritesProvider);
-
-    return asyncSongs.when(
-      loading: () => const _HorizontalSongSkeleton(),
-      error: (_, _) => const SizedBox.shrink(),
-      data: (songs) {
-        if (songs.isEmpty) {
-          return Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
-            child: Text(AppStrings.noFavorites, style: AppTextStyles.bodyMedium()),
-          );
-        }
-        return _HorizontalSongList(songs: songs);
-      },
-    );
-  }
-}
-
-// ── Horizontal Song List ──────────────────────────────────────────────────────
-
-class _HorizontalSongList extends ConsumerWidget {
+class _SquareSongsCarousel extends ConsumerWidget {
   final List<Song> songs;
-
-  const _HorizontalSongList({required this.songs});
+  const _SquareSongsCarousel({required this.songs});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final colors = ReimixThemeColors.of(context);
+    final l10n = context.l10n;
+    final currentSongId = ref.watch(playerProvider.select((s) => s.currentSong?.id));
+
     return SizedBox(
-      height: 80,
+      height: 178,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
         padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
         itemCount: songs.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 4),
+        separatorBuilder: (_, _) => const SizedBox(width: 12),
         itemBuilder: (context, i) {
           final song = songs[i];
+          final playing = currentSongId == song.id;
           return SizedBox(
-            width: 280,
-            child: SongListTile(
-              song: song,
+            width: 132,
+            child: GestureDetector(
               onTap: () => ref.read(playerProvider.notifier).play(song, queue: songs, index: i),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SongArtwork.fromSong(
+                    song,
+                    size: 132,
+                    borderRadius: 18,
+                    isPlaying: playing,
+                    accentColor: colors.accent,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    song.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyles.titleMedium(
+                      color: playing ? colors.accent : colors.textPrimary,
+                    ).copyWith(fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
+                  Text(
+                    song.artist ?? l10n.unknownArtist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyles.labelSmall(color: colors.textSecondary).copyWith(
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              ),
             ),
           );
         },
@@ -437,441 +746,314 @@ class _HorizontalSongList extends ConsumerWidget {
   }
 }
 
-// ── Horizontal Song Skeleton ──────────────────────────────────────────────────
-
-class _HorizontalSongSkeleton extends StatelessWidget {
-  const _HorizontalSongSkeleton();
+class _CompactTrackGridCarousel extends ConsumerWidget {
+  final List<Song> songs;
+  const _CompactTrackGridCarousel({required this.songs});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colors = ReimixThemeColors.of(context);
+    final l10n = context.l10n;
+    final currentSongId = ref.watch(playerProvider.select((s) => s.currentSong?.id));
+
     return SizedBox(
-      height: 80,
-      child: ListView.separated(
+      height: 146,
+      child: GridView.builder(
         scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
         padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
-        itemCount: 3,
-        separatorBuilder: (_, _) => const SizedBox(width: 4),
-        itemBuilder: (_, _) => Container(
-          width: 280,
-          height: 64,
-          decoration: BoxDecoration(
-            color: AppColorsLight.primary.withAlpha(60),
-            borderRadius: BorderRadius.circular(AppDimensions.sp12),
-          ),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2,
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+          childAspectRatio: 0.28,
         ),
+        itemCount: songs.length,
+        itemBuilder: (context, i) {
+          final song = songs[i];
+          final playing = currentSongId == song.id;
+          return GlassmorphicCard(
+            borderRadius: 14,
+            enableBlur: false,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: InkWell(
+              onTap: () => ref.read(playerProvider.notifier).play(song, queue: songs, index: i),
+              borderRadius: BorderRadius.circular(12),
+              child: Row(
+                children: [
+                  SongArtwork.fromSong(
+                    song,
+                    size: 50,
+                    borderRadius: 10,
+                    isPlaying: playing,
+                    accentColor: colors.accent,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          song.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTextStyles.titleMedium(
+                            color: playing ? colors.accent : colors.textPrimary,
+                          ).copyWith(fontSize: 13, fontWeight: FontWeight.w700),
+                        ),
+                        Text(
+                          song.artist ?? l10n.unknownArtist,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTextStyles.labelSmall(color: colors.textSecondary).copyWith(
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
 }
 
-// ── Playlists Row ────────────────────────────────────────────────────────────
+class _HomePlaylistsRow extends ConsumerWidget {
+  const _HomePlaylistsRow();
 
-class _PlaylistsRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final recentlyPlayedAsync = ref.watch(recentlyPlayedProvider);
-    final favoritesAsync = ref.watch(favoritesProvider);
-    final libraryAsync = ref.watch(libraryProvider);
-    final accentColor = Theme.of(context).colorScheme.tertiary;
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
+    final userPlaylists = (ref.watch(playlistProvider).value ?? const <Playlist>[])
+        .where((p) => !p.isSmartPlaylist)
+        .toList();
+    final recentCount = ref.watch(recentlyPlayedProvider).value?.length ?? 0;
+    final favCount = ref.watch(allFavoritesProvider).value?.length ?? 0;
+    final mostCount = ref.watch(mostPlayedProvider).value?.length ?? 0;
 
-    final recentlyPlayedCount = recentlyPlayedAsync.value?.length ?? 0;
-    final favoritesCount = favoritesAsync.value?.length ?? 0;
-    final mostPlayedCount = libraryAsync.value?.where((x) => x.playCount > 5).length ?? 0;
-
-    final playlists = [
+    final smartCards = [
       (
-        name: 'Recently Played',
+        title: l10n.recentlyPlayed,
+        count: recentCount,
         icon: FontAwesomeIcons.clockRotateLeft,
-        count: recentlyPlayedCount,
-        gradient: const LinearGradient(
-          colors: [Color(0xFF00B4DB), Color(0xFF0083B0)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+        colors: const [Color(0xFF00B4DB), Color(0xFF0083B0)],
+        route: '/playlists/smart/recently_played',
       ),
       (
-        name: 'Most Played',
+        title: l10n.mostPlayed,
+        count: mostCount,
         icon: FontAwesomeIcons.chartLine,
-        count: mostPlayedCount,
-        gradient: const LinearGradient(
-          colors: [Color(0xFF7F00FF), Color(0xFFE100FF)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+        colors: const [Color(0xFF7F00FF), Color(0xFFE100FF)],
+        route: '/playlists/smart/most_played',
       ),
       (
-        name: 'Favorites',
+        title: l10n.yourFavorites,
+        count: favCount,
         icon: FontAwesomeIcons.solidHeart,
-        count: favoritesCount,
-        gradient: const LinearGradient(
-          colors: [Color(0xFFFF416C), Color(0xFFFF4B2B)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+        colors: const [Color(0xFFFF416C), Color(0xFFFF4B2B)],
+        route: '/playlists/smart/favorites',
       ),
     ];
 
+    final totalCount = 1 + smartCards.length + userPlaylists.length;
+
     return SizedBox(
-      height: 110,
+      height: 112,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
         padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
-        itemCount: playlists.length + 1,
-        separatorBuilder: (_, _) => const SizedBox(width: AppDimensions.sp12),
+        itemCount: totalCount,
+        separatorBuilder: (_, _) => const SizedBox(width: 12),
         itemBuilder: (context, i) {
           if (i == 0) {
-            // New playlist card
             return GestureDetector(
-              onTap: () => context.go(AppRoutes.playlists),
+              onTap: () => _showQuickCreatePlaylist(context, ref),
               child: Container(
-                width: 100,
-                height: 100,
+                width: 98,
                 decoration: BoxDecoration(
-                  color: accentColor.withAlpha(30),
+                  color: colors.accent.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: accentColor.withAlpha(80), width: 1),
+                  border: Border.all(color: colors.accent.withValues(alpha: 0.35), width: 1),
                 ),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    FaIcon(FontAwesomeIcons.plus, color: accentColor, size: 24),
+                    FaIcon(FontAwesomeIcons.plus, color: colors.accent, size: 22),
                     const SizedBox(height: 6),
-                    Text(
-                      AppStrings.newPlaylist,
-                      textAlign: TextAlign.center,
-                      style: AppTextStyles.labelSmall(
-                        color: accentColor,
-                      ).copyWith(fontWeight: FontWeight.w700),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Text(
+                        l10n.newPlaylist,
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        style: AppTextStyles.labelSmall(color: colors.accent).copyWith(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 10.5,
+                        ),
+                      ),
                     ),
                   ],
                 ),
               ),
             );
           }
-          final pl = playlists[i - 1];
-          return _PlaylistCard(
-            name: pl.name,
-            icon: pl.icon,
-            count: pl.count,
-            gradient: pl.gradient,
+
+          if (i <= smartCards.length) {
+            final card = smartCards[i - 1];
+            return GestureDetector(
+              onTap: () => context.go(card.route),
+              child: Container(
+                width: 140,
+                padding: const EdgeInsets.all(13),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: card.colors,
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        FaIcon(card.icon, color: Colors.white, size: 18),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.24),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            '${card.count}',
+                            style: AppTextStyles.numeric(fontSize: 10, color: Colors.white),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      card.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.titleMedium(color: Colors.white).copyWith(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          final pl = userPlaylists[i - 1 - smartCards.length];
+          return GestureDetector(
+            onTap: () => context.go('/playlists/detail/${pl.id}'),
+            child: GlassmorphicCard(
+              width: 136,
+              borderRadius: 20,
+              enableBlur: false,
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      SongArtwork(
+                        artPath: pl.coverImagePath ?? pl.songs.firstOrNull?.albumArtPath,
+                        mediaStoreId: pl.songs.firstOrNull?.mediaStoreId,
+                        size: 36,
+                        borderRadius: 10,
+                        fallbackIcon: FontAwesomeIcons.listUl,
+                      ),
+                      Text(
+                        '${pl.songs.length}',
+                        style: AppTextStyles.numeric(fontSize: 11, color: colors.textSecondary),
+                      ),
+                    ],
+                  ),
+                  Text(
+                    pl.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyles.titleMedium(color: colors.textPrimary).copyWith(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           );
         },
       ),
     );
   }
-}
 
-class _PlaylistCard extends StatelessWidget {
-  final String name;
-  final FaIconData icon;
-  final int count;
-  final Gradient gradient;
-
-  const _PlaylistCard({
-    required this.name,
-    required this.icon,
-    required this.count,
-    required this.gradient,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () => context.go(AppRoutes.playlists),
-      child: Container(
-        width: 130,
-        height: 100,
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          gradient: gradient,
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: [
-            BoxShadow(
-              color: (gradient as LinearGradient).colors.first.withAlpha(80),
-              blurRadius: 10,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                FaIcon(icon, color: Colors.white, size: 20),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withAlpha(40),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    '$count songs',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 8,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            Text(
-              name,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: AppTextStyles.labelSmall(
-                color: Colors.white,
-              ).copyWith(fontWeight: FontWeight.w800, fontSize: 12),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ── Spotlight Card ────────────────────────────────────────────────────────────
-
-class _SpotlightCard extends ConsumerWidget {
-  final Song song;
-  final bool isPlaying;
-  final Color accentColor;
-
-  const _SpotlightCard({required this.song, required this.isPlaying, required this.accentColor});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final textColor = isDark ? AppColorsDark.onBackground : AppColorsLight.onBackground;
-    final subtextColor = isDark ? AppColorsDark.subtext : AppColorsLight.subtext;
-
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
-      child: GlassmorphicCard(
-        borderRadius: 24,
-        padding: const EdgeInsets.all(16),
-        child: InkWell(
-          onTap: () => context.push(AppRoutes.nowPlaying),
-          borderRadius: BorderRadius.circular(24),
-          child: Row(
-            children: [
-              Hero(
-                tag: 'now_playing_art',
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
-                  child: song.albumArtPath != null && song.albumArtPath!.isNotEmpty
-                      ? Image.file(
-                          File(song.albumArtPath!),
-                          width: 80,
-                          height: 80,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => _artPlaceholder(),
-                        )
-                      : _artPlaceholder(),
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: accentColor.withAlpha(40),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            'NOW PLAYING',
-                            style: AppTextStyles.labelSmall(
-                              color: accentColor,
-                            ).copyWith(fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 1),
-                          ),
-                        ),
-                        if (isPlaying) ...[
-                          const SizedBox(width: 8),
-                          _PlayingWaveIndicator(color: accentColor),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      song.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTextStyles.titleMedium(
-                        color: textColor,
-                      ).copyWith(fontWeight: FontWeight.w700, fontSize: 16),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      song.artist ?? 'Unknown Artist',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTextStyles.bodyMedium(color: subtextColor),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              GestureDetector(
-                onTap: () {
-                  if (isPlaying) {
-                    ref.read(playerProvider.notifier).pause();
-                  } else {
-                    ref.read(playerProvider.notifier).resume();
-                  }
-                },
-                child: Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: accentColor.withAlpha(40),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: accentColor.withAlpha(80), width: 1),
-                  ),
-                  child: Center(
-                    child: FaIcon(
-                      isPlaying ? FontAwesomeIcons.pause : FontAwesomeIcons.play,
-                      color: accentColor,
-                      size: 16,
-                    ),
-                  ),
-                ),
-              ),
-            ],
+  Future<void> _showQuickCreatePlaylist(BuildContext context, WidgetRef ref) async {
+    final l10n = context.l10n;
+    final ctrl = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => ReimixDialog(
+        title: l10n.createPlaylist,
+        icon: FontAwesomeIcons.folderPlus,
+        body: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLength: 60,
+          decoration: InputDecoration(
+            hintText: l10n.playlistNameHint,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
           ),
         ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.cancel)),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: Text(l10n.create),
+          ),
+        ],
       ),
     );
-  }
-
-  Widget _artPlaceholder() {
-    return Container(
-      width: 80,
-      height: 80,
-      color: AppColorsLight.primary,
-      child: const Center(
-        child: FaIcon(FontAwesomeIcons.music, color: AppColorsLight.accent, size: 28),
-      ),
-    );
+    ctrl.dispose();
+    if (name == null || name.isEmpty) return;
+    await ref.read(playlistProvider.notifier).create(name);
   }
 }
 
-class _PlayingWaveIndicator extends StatefulWidget {
-  final Color color;
-  const _PlayingWaveIndicator({required this.color});
-
-  @override
-  State<_PlayingWaveIndicator> createState() => _PlayingWaveIndicatorState();
-}
-
-class _PlayingWaveIndicatorState extends State<_PlayingWaveIndicator>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(vsync: this, duration: const Duration(milliseconds: 1000))
-      ..repeat(reverse: true);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
+class _SquareRowSkeleton extends StatelessWidget {
+  const _SquareRowSkeleton();
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: List.generate(3, (index) {
-            final double heightFactor = ((_controller.value + (index * 0.3)) % 1.0);
-            return Container(
-              margin: const EdgeInsets.symmetric(horizontal: 1.5),
-              width: 2.5,
-              height: 4 + (12 * heightFactor),
-              decoration: BoxDecoration(
-                color: widget.color,
-                borderRadius: BorderRadius.circular(1.5),
-              ),
-            );
-          }),
-        );
-      },
-    );
-  }
-}
-
-class _AnimatedSpotlight extends StatefulWidget {
-  final Song? song;
-  final bool isPlaying;
-  final Color accentColor;
-
-  const _AnimatedSpotlight({
-    required this.song,
-    required this.isPlaying,
-    required this.accentColor,
-  });
-
-  @override
-  State<_AnimatedSpotlight> createState() => _AnimatedSpotlightState();
-}
-
-class _AnimatedSpotlightState extends State<_AnimatedSpotlight> {
-  Song? _lastSong;
-
-  @override
-  void initState() {
-    super.initState();
-    _lastSong = widget.song;
-  }
-
-  @override
-  void didUpdateWidget(covariant _AnimatedSpotlight oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.song != null) {
-      _lastSong = widget.song;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final activeSong = widget.song ?? _lastSong;
-    final showCard = widget.song != null;
-
-    return ClipRect(
-      child: AnimatedCrossFade(
-        firstChild: activeSong != null
-            ? Padding(
-                padding: const EdgeInsets.only(bottom: AppDimensions.sp24),
-                child: _SpotlightCard(
-                  song: activeSong,
-                  isPlaying: widget.isPlaying,
-                  accentColor: widget.accentColor,
-                ),
-              )
-            : const SizedBox.shrink(),
-        secondChild: const SizedBox.shrink(),
-        crossFadeState: showCard && activeSong != null
-            ? CrossFadeState.showFirst
-            : CrossFadeState.showSecond,
-        duration: const Duration(milliseconds: 300),
-        sizeCurve: Curves.easeInOut,
-        firstCurve: Curves.easeInOut,
-        secondCurve: Curves.easeInOut,
+    final colors = ReimixThemeColors.of(context);
+    return SizedBox(
+      height: 156,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
+        itemCount: 3,
+        separatorBuilder: (_, _) => const SizedBox(width: 12),
+        itemBuilder: (_, _) => Container(
+          width: 132,
+          decoration: BoxDecoration(
+            color: colors.shimmerBase,
+            borderRadius: BorderRadius.circular(18),
+          ),
+        ),
       ),
     );
   }

@@ -1,34 +1,37 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import '../../core/errors/app_exceptions.dart';
-import '../../core/utils/notification_service.dart';
+
 import '../../presentation/providers/di_providers.dart';
+import '../../presentation/providers/error_log_provider.dart';
 import '../../presentation/providers/mood_provider.dart';
 import '../../presentation/providers/player_provider.dart';
-import '../../presentation/providers/error_log_provider.dart';
+import '../../presentation/providers/settings_provider.dart';
 import '../../presentation/screens/focus_mode/focus_mode_screen.dart';
-import '../../domain/entities/song.dart';
 import '../../presentation/screens/home/home_screen.dart';
-import '../../presentation/screens/library/library_screen.dart';
 import '../../presentation/screens/library/library_detail_screen.dart';
+import '../../presentation/screens/library/library_screen.dart';
 import '../../presentation/screens/now_playing/now_playing_screen.dart';
 import '../../presentation/screens/onboarding/permission_screen.dart';
+import '../../presentation/screens/online/online_music_screen.dart';
 import '../../presentation/screens/playlist/playlist_detail_screen.dart';
 import '../../presentation/screens/playlist/playlists_screen.dart';
-import '../../presentation/screens/online/online_music_screen.dart';
 import '../../presentation/screens/search/search_screen.dart';
 import '../../presentation/screens/settings/settings_screen.dart';
 import '../../presentation/screens/splash/splash_screen.dart';
 import '../../presentation/screens/stats/stats_screen.dart';
 import '../../presentation/widgets/breath_overlay.dart';
-import '../../presentation/widgets/mini_player.dart';
 import '../../presentation/widgets/floating_bottom_nav_bar.dart';
+import '../../presentation/widgets/mini_player.dart';
 import '../../presentation/widgets/pulse_ripple_overlay.dart';
 import '../../presentation/widgets/rain_overlay.dart';
+import '../../presentation/widgets/reimix_snackbar.dart';
 import '../../presentation/widgets/sakura_overlay.dart';
 import '../../presentation/widgets/star_overlay.dart';
+import '../errors/app_exceptions.dart';
+import '../l10n/app_localizations.dart';
 import '../theme/mood_theme.dart';
+import '../utils/notification_service.dart';
 
 /// Named route constants
 class AppRoutes {
@@ -39,8 +42,10 @@ class AppRoutes {
   static const String home = '/home';
   static const String homeIndex = '/home/index';
   static const String library = '/library';
+  static const String libraryDetail = '/library/detail/:type';
   static const String playlists = '/playlists';
   static const String playlistDetail = '/playlists/detail/:id';
+  static const String playlistSmart = '/playlists/smart/:type';
   static const String online = '/online';
   static const String search = '/search';
   static const String nowPlaying = '/now-playing';
@@ -49,20 +54,17 @@ class AppRoutes {
   static const String settings = '/settings';
 }
 
-/// Slide-from-right + fade transition used for all full-screen route pushes.
 Page<T> _buildPage<T>(GoRouterState state, Widget child) {
   return CustomTransitionPage<T>(
     key: state.pageKey,
     child: child,
-    transitionDuration: const Duration(milliseconds: 300),
+    transitionDuration: const Duration(milliseconds: 280),
     transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
       return FadeTransition(
-        opacity: CurvedAnimation(parent: animation, curve: Curves.easeInOutCubic),
+        opacity: curved,
         child: SlideTransition(
-          position: Tween<Offset>(
-            begin: const Offset(0.06, 0),
-            end: Offset.zero,
-          ).animate(CurvedAnimation(parent: animation, curve: Curves.easeInOutCubic)),
+          position: Tween<Offset>(begin: const Offset(0, 0.04), end: Offset.zero).animate(curved),
           child: child,
         ),
       );
@@ -81,55 +83,81 @@ final appRouter = GoRouter(
       path: AppRoutes.permission,
       pageBuilder: (context, state) => _buildPage(state, const PermissionScreen()),
     ),
-    ShellRoute(
-      builder: (context, state, child) => _MainShell(child: child),
-      routes: [
-        GoRoute(
-          path: AppRoutes.home,
-          redirect: (context, state) =>
-              state.matchedLocation == AppRoutes.home ? AppRoutes.homeIndex : null,
-          routes: [GoRoute(path: 'index', builder: (context, state) => const HomeScreen())],
-        ),
-        GoRoute(
-          path: AppRoutes.library,
-          builder: (context, state) => const LibraryScreen(),
+    StatefulShellRoute.indexedStack(
+      builder: (context, state, navigationShell) => _MainShell(navigationShell: navigationShell),
+      branches: [
+        StatefulShellBranch(
           routes: [
             GoRoute(
-              path: 'detail',
-              builder: (context, state) {
-                final extra = state.extra as Map<String, dynamic>;
-                return LibraryDetailScreen(
-                  title: extra['title'] as String,
-                  type: extra['type'] as String,
-                  songs: extra['songs'] as List<Song>,
-                  subtitle: extra['subtitle'] as String?,
-                );
-              },
+              path: AppRoutes.home,
+              redirect: (context, state) =>
+                  state.matchedLocation == AppRoutes.home ? AppRoutes.homeIndex : null,
+              routes: [
+                GoRoute(path: 'index', builder: (context, state) => const HomeScreen()),
+              ],
             ),
           ],
         ),
-        GoRoute(
-          path: AppRoutes.playlists,
-          builder: (context, state) => const PlaylistsScreen(),
+        StatefulShellBranch(
           routes: [
             GoRoute(
-              path: 'detail/:id',
-              builder: (context, state) => PlaylistDetailScreen(
-                playlistId: int.tryParse(state.pathParameters['id'] ?? '') ?? 0,
-              ),
-            ),
-            GoRoute(
-              path: 'smart/:type',
-              builder: (context, state) =>
-                  PlaylistDetailScreen(smartType: state.pathParameters['type']),
+              path: AppRoutes.library,
+              builder: (context, state) => const LibraryScreen(),
+              routes: [
+                GoRoute(
+                  path: 'detail/:type',
+                  builder: (context, state) {
+                    final type = state.pathParameters['type'] ?? 'album';
+                    final name = state.uri.queryParameters['name'] ?? '';
+                    final subtitle = state.uri.queryParameters['subtitle'];
+                    return LibraryDetailScreen(
+                      title: name,
+                      type: type,
+                      subtitle: subtitle,
+                    );
+                  },
+                ),
+              ],
             ),
           ],
         ),
-        GoRoute(
-          path: AppRoutes.online,
-          builder: (context, state) => const OnlineMusicScreen(),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: AppRoutes.playlists,
+              builder: (context, state) => const PlaylistsScreen(),
+              routes: [
+                GoRoute(
+                  path: 'detail/:id',
+                  builder: (context, state) => PlaylistDetailScreen(
+                    playlistId: int.tryParse(state.pathParameters['id'] ?? '') ?? 0,
+                  ),
+                ),
+                GoRoute(
+                  path: 'smart/:type',
+                  builder: (context, state) =>
+                      PlaylistDetailScreen(smartType: state.pathParameters['type']),
+                ),
+              ],
+            ),
+          ],
         ),
-        GoRoute(path: AppRoutes.search, builder: (context, state) => const SearchScreen()),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: AppRoutes.online,
+              builder: (context, state) => const OnlineMusicScreen(),
+            ),
+          ],
+        ),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: AppRoutes.search,
+              builder: (context, state) => const SearchScreen(),
+            ),
+          ],
+        ),
       ],
     ),
     GoRoute(
@@ -151,62 +179,37 @@ final appRouter = GoRouter(
   ],
 );
 
-/// Bottom navigation shell — wraps the 4 main tabs
 class _MainShell extends ConsumerStatefulWidget {
-  final Widget child;
-  const _MainShell({required this.child});
+  final StatefulNavigationShell navigationShell;
+  const _MainShell({required this.navigationShell});
 
   @override
   ConsumerState<_MainShell> createState() => _MainShellState();
 }
 
 class _MainShellState extends ConsumerState<_MainShell> {
-  static const _tabs = [
-    AppRoutes.homeIndex,
-    AppRoutes.library,
-    AppRoutes.playlists,
-    AppRoutes.online,
-    AppRoutes.search,
-  ];
-
-  int _selectedIndex(BuildContext context) {
-    final location = GoRouterState.of(context).matchedLocation;
-    final index = _tabs.indexWhere(
-      (t) => location.startsWith('${t.split('/').first}/${t.split('/').last}'),
-    );
-    return index < 0 ? 0 : index;
-  }
-
-  Widget _moodOverlay(MoodType mood, Widget child) {
-    switch (mood) {
-      case MoodType.calm:
-        return SakuraOverlay(child: child);
-      case MoodType.sad:
-        return RainOverlay(child: child);
-      case MoodType.energetic:
-        return PulseRippleOverlay(child: child);
-      case MoodType.night:
-        return StarOverlay(child: child);
-      case MoodType.focus:
-        return BreathOverlay(child: child);
-    }
+  Widget _moodOverlay(MoodType mood, bool enabled, Widget child) {
+    if (!enabled) return child;
+    return switch (mood) {
+      MoodType.calm => SakuraOverlay(child: child),
+      MoodType.sad => RainOverlay(child: child),
+      MoodType.energetic => PulseRippleOverlay(child: child),
+      MoodType.night => StarOverlay(child: child),
+      MoodType.focus => BreathOverlay(child: child),
+    };
   }
 
   @override
   void initState() {
     super.initState();
-    // Initialise the notification service once for the whole app lifecycle.
-    // This is a no-op if already initialised (singleton guard).
     NotificationService.instance.init();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (ref.read(libraryWasRebuiltProvider)) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('\u{1F5C4}\uFE0F Library rebuilt — please rescan your music.'),
-            duration: Duration(seconds: 4),
-            behavior: SnackBarBehavior.floating,
-          ),
+        showReimixSnackBar(
+          context,
+          context.l10n.libraryRebuilt,
+          duration: const Duration(seconds: 4),
         );
       }
     });
@@ -215,58 +218,72 @@ class _MainShellState extends ConsumerState<_MainShell> {
   @override
   Widget build(BuildContext context) {
     final mood = ref.watch(moodProvider);
+    final overlayEnabled = ref.watch(settingsProvider.select((s) => s.moodOverlayEnabled));
 
-    // Keep the error log active to capture errors.
+    // Keep error log active to capture playback exceptions.
     ref.listen<List<ErrorLogEntry>>(errorLogProvider, (_, _) {});
 
-    // Show a snackbar when an audio file cannot be played, then skip to next.
+    // Contextual localized audio error handling.
     ref.listen<AsyncValue<AudioException>>(audioErrorStreamProvider, (_, next) {
       next.whenData((err) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('File not found \u2014 skipping song.'),
-            backgroundColor: Theme.of(context).colorScheme.error,
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 3),
-          ),
+        final l10n = context.l10n;
+        final lower = err.message.toLowerCase();
+        final isNetwork = lower.contains('stream') || lower.contains('youtube');
+        final isMissing = lower.contains('missing') || lower.contains('not found');
+
+        showReimixSnackBar(
+          context,
+          isNetwork
+              ? l10n.audioErrorNetwork
+              : (isMissing ? l10n.audioErrorMissing : l10n.audioErrorSkip),
+          isError: true,
+          duration: const Duration(seconds: 3),
         );
-        ref.read(playerProvider.notifier).skipToNext();
+
+        if (isMissing) {
+          ref.read(playerProvider.notifier).skipToNext();
+        }
       });
     });
 
-    // Listen for sleep timer completion globally and show a system notification.
-    ref.listen<PlayerState>(playerProvider, (prev, next) {
-      final wasActive =
-          (prev?.sleepTimeLeft != null && prev!.sleepTimeLeft! > Duration.zero) ||
-          (prev?.sleepAtEndOfSong == true);
-      if (wasActive && next.sleepTimeLeft == Duration.zero) {
-        NotificationService.instance.showSleepTimerEnded();
+    // Global sleep timer ended notification.
+    ref.listen<Duration?>(playerProvider.select((s) => s.sleepTimeLeft), (prev, next) {
+      if (prev != null && prev > Duration.zero && next == Duration.zero) {
+        final l10n = context.l10n;
+        NotificationService.instance.showSleepTimerEnded(
+          title: l10n.appName,
+          body: l10n.sleepTimerEnded,
+        );
       }
     });
+
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
 
     return Scaffold(
       extendBody: true,
       body: _moodOverlay(
         mood,
+        overlayEnabled,
         Stack(
           children: [
-            widget.child,
-            // Floating MiniPlayer sits above the Floating Nav Bar
+            widget.navigationShell,
             Positioned(
               left: 0,
               right: 0,
-              bottom: 88 + MediaQuery.paddingOf(context).bottom,
+              bottom: 88 + bottomPad,
               child: const MiniPlayer(),
             ),
-            // Floating Bottom Nav Bar
             Positioned(
               left: 0,
               right: 0,
-              bottom: MediaQuery.paddingOf(context).bottom,
+              bottom: bottomPad,
               child: FloatingBottomNavBar(
-                selectedIndex: _selectedIndex(context),
-                onTap: (i) => context.go(_tabs[i]),
+                selectedIndex: widget.navigationShell.currentIndex,
+                onTap: (i) => widget.navigationShell.goBranch(
+                  i,
+                  initialLocation: i == widget.navigationShell.currentIndex,
+                ),
               ),
             ),
           ],

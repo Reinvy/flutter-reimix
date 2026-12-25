@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/theme/mood_theme.dart';
 import '../../domain/entities/album.dart';
 import '../../domain/entities/artist.dart';
 import '../../domain/entities/song.dart';
@@ -10,9 +11,6 @@ export 'di_providers.dart'
 
 // ── Library notifier ─────────────────────────────────────────────────────────
 
-/// Async state for the full song library.
-///
-/// Call [scan()] to trigger a MediaStore scan and refresh the list.
 class LibraryNotifier extends AsyncNotifier<List<Song>> {
   @override
   Future<List<Song>> build() async {
@@ -46,13 +44,11 @@ class ScanCompleteCountNotifier extends Notifier<int> {
   void increment() => state++;
 }
 
-/// Incremented each time a library scan completes successfully.
-/// Listen to this in UI widgets to show a "scan complete" notification.
 final scanCompleteCountProvider = NotifierProvider<ScanCompleteCountNotifier, int>(
   ScanCompleteCountNotifier.new,
 );
 
-// ── Derived providers ─────────────────────────────────────────────────────────
+// ── Reactive Derived Providers ────────────────────────────────────────────────
 
 /// Last 20 songs played, sorted by lastPlayedAt descending.
 final recentlyPlayedProvider = FutureProvider<List<Song>>((ref) async {
@@ -62,17 +58,29 @@ final recentlyPlayedProvider = FutureProvider<List<Song>>((ref) async {
   return played.take(20).toList();
 });
 
-/// Up to 10 favorite songs.
-final favoritesProvider = FutureProvider<List<Song>>((ref) async {
+/// All favorite songs (uncapped for smart playlists).
+final allFavoritesProvider = FutureProvider<List<Song>>((ref) async {
   final songs = await ref.watch(libraryProvider.future);
-  return songs.where((s) => s.isFavorite).take(10).toList();
+  return songs.where((s) => s.isFavorite).toList();
 });
 
-/// Top played songs (at least 1 listen), sorted by playCount descending.
-final topPlayedProvider = FutureProvider<List<Song>>((ref) async {
+/// Up to 12 favorite songs for Home preview.
+final favoritesProvider = FutureProvider<List<Song>>((ref) async {
+  final favs = await ref.watch(allFavoritesProvider.future);
+  return favs.take(12).toList();
+});
+
+/// Most played songs (`playCount >= 1`), sorted by playCount descending.
+final mostPlayedProvider = FutureProvider<List<Song>>((ref) async {
   final songs = await ref.watch(libraryProvider.future);
-  final played = songs.where((s) => s.playCount > 0).toList()
+  final played = songs.where((s) => s.playCount >= 1).toList()
     ..sort((a, b) => b.playCount.compareTo(a.playCount));
+  return played;
+});
+
+/// Top 20 played songs.
+final topPlayedProvider = FutureProvider<List<Song>>((ref) async {
+  final played = await ref.watch(mostPlayedProvider.future);
   return played.take(20).toList();
 });
 
@@ -90,12 +98,45 @@ final addedThisWeekProvider = FutureProvider<List<Song>>((ref) async {
     ..sort((a, b) => b.dateAdded.compareTo(a.dateAdded));
 });
 
-/// All albums derived from stored songs.
-final albumsProvider = FutureProvider<List<Album>>((ref) {
-  return ref.read(songRepositoryProvider).getAllAlbums();
+/// Songs tagged with a specific [MoodType] (falls back to all library songs
+/// when empty so Mood Mix buttons always play music seamlessly).
+final moodSongsProvider = FutureProvider.family<List<Song>, MoodType>((ref, mood) async {
+  final songs = await ref.watch(libraryProvider.future);
+  final tagged = songs.where((s) => s.moodTags.contains(mood)).toList();
+  return tagged;
 });
 
-/// All artists derived from stored songs.
-final artistsProvider = FutureProvider<List<Artist>>((ref) {
-  return ref.read(songRepositoryProvider).getAllArtists();
+/// Reactive albums derived from [libraryProvider].
+final albumsProvider = FutureProvider<List<Album>>((ref) async {
+  final songs = await ref.watch(libraryProvider.future);
+  final albumMap = <String, Album>{};
+  for (final s in songs) {
+    if (s.isOnline) continue;
+    final name = (s.album?.trim().isNotEmpty ?? false) ? s.album!.trim() : 'Unknown Album';
+    final existing = albumMap[name];
+    if (existing == null) {
+      albumMap[name] = Album(name: name, artist: s.artist, artPath: s.albumArtPath, songCount: 1);
+    } else {
+      albumMap[name] = existing.copyWith(
+        artPath: existing.artPath ?? s.albumArtPath,
+        songCount: existing.songCount + 1,
+      );
+    }
+  }
+  final list = albumMap.values.toList()..sort((a, b) => a.name.compareTo(b.name));
+  return list;
+});
+
+/// Reactive artists derived from [libraryProvider].
+final artistsProvider = FutureProvider<List<Artist>>((ref) async {
+  final songs = await ref.watch(libraryProvider.future);
+  final artistMap = <String, int>{};
+  for (final s in songs) {
+    if (s.isOnline) continue;
+    final name = (s.artist?.trim().isNotEmpty ?? false) ? s.artist!.trim() : 'Unknown Artist';
+    artistMap[name] = (artistMap[name] ?? 0) + 1;
+  }
+  final list = artistMap.entries.map((e) => Artist(name: e.key, songCount: e.value)).toList()
+    ..sort((a, b) => a.name.compareTo(b.name));
+  return list;
 });

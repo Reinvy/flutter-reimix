@@ -4,169 +4,115 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:go_router/go_router.dart';
-import 'package:shimmer/shimmer.dart';
 
-import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_dimensions.dart';
-import '../../../core/constants/app_strings.dart';
 import '../../../core/constants/app_text_styles.dart';
-import '../../../core/router/app_router.dart';
-import '../../../core/theme/mood_theme.dart';
+import '../../../core/l10n/app_localizations.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../domain/entities/song.dart';
 import '../../providers/library_provider.dart';
-import '../../providers/mood_provider.dart';
 import '../../providers/player_provider.dart';
+import '../../widgets/glassmorphic_card.dart';
+import '../../widgets/reimix_empty_state.dart';
 
 class FoldersTab extends ConsumerWidget {
-  const FoldersTab({super.key});
+  final String filterQuery;
+  const FoldersTab({super.key, this.filterQuery = ''});
 
   Map<String, List<Song>> _groupByFolder(List<Song> songs) {
     final map = <String, List<Song>>{};
     for (final song in songs) {
+      if (song.isOnline) continue; // Exclude virtual YouTube streams.
       final folder = File(song.filePath).parent.path;
       (map[folder] ??= []).add(song);
     }
     return map;
   }
 
-  String _folderName(String path) {
-    return path.split(Platform.pathSeparator).last;
-  }
+  String _folderName(String path) => path.split(Platform.pathSeparator).last;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
     final asyncSongs = ref.watch(libraryProvider);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    
-    // Mood-specific styles
-    final selectedMood = ref.watch(moodProvider);
-    final moodColors = MoodTheme.of(selectedMood);
-    final accentColor = moodColors.accent;
-    final subtextColor = isDark ? AppColorsDark.subtext : AppColorsLight.subtext;
+    final hasSong = ref.watch(playerProvider.select((s) => s.currentSong != null));
 
     return asyncSongs.when(
-      loading: () => _ShimmerList(),
-      error: (e, _) => Center(child: Text('Error: $e', style: AppTextStyles.bodyMedium())),
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (e, _) => Center(child: Text('$e', style: AppTextStyles.bodyMedium())),
       data: (songs) {
-        if (songs.isEmpty) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(AppDimensions.sp32),
-              child: Text(
-                AppStrings.noMusicFound,
-                textAlign: TextAlign.center,
-                style: AppTextStyles.bodyMedium(),
-              ),
-            ),
-          );
-        }
-        final folders = _groupByFolder(songs);
-        final sortedFolders = folders.entries.toList()
+        final q = filterQuery;
+        final folders = _groupByFolder(songs).entries.where((entry) {
+          if (q.isEmpty) return true;
+          return _folderName(entry.key).toLowerCase().contains(q) ||
+              entry.key.toLowerCase().contains(q);
+        }).toList()
           ..sort((a, b) => _folderName(a.key).compareTo(_folderName(b.key)));
 
-        return ListView.builder(
-          padding: const EdgeInsets.only(top: 8),
-          itemCount: sortedFolders.length + 1,
-          itemBuilder: (context, i) {
-            if (i == sortedFolders.length) {
-              return SizedBox(height: ref.watch(playerProvider).currentSong != null ? 170 : 100);
-            }
-            final entry = sortedFolders[i];
-            final folderPath = entry.key;
-            final folderSongs = entry.value;
-            final count = folderSongs.length;
+        if (folders.isEmpty) {
+          return ReimixEmptyState(icon: FontAwesomeIcons.folderOpen, title: l10n.noMusicFound);
+        }
 
-            return Container(
-              margin: const EdgeInsets.symmetric(
+        return ListView.builder(
+          padding: EdgeInsets.only(top: 6, bottom: hasSong ? 186 : 112),
+          itemCount: folders.length,
+          itemBuilder: (context, i) {
+            final entry = folders[i];
+            final name = _folderName(entry.key);
+            final folderSongs = entry.value;
+
+            return Padding(
+              padding: const EdgeInsets.symmetric(
                 horizontal: AppDimensions.screenPaddingH,
-                vertical: 6,
+                vertical: 5,
               ),
-              decoration: BoxDecoration(
-                color: isDark ? AppColorsDark.surface.withAlpha(100) : AppColorsLight.surface.withAlpha(100),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: isDark ? AppColorsLight.divider.withAlpha(30) : AppColorsLight.divider.withAlpha(60),
-                  width: 0.5,
-                ),
-              ),
-              child: ListTile(
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 4,
-                ),
-                leading: Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: accentColor.withAlpha(30),
-                    borderRadius: BorderRadius.circular(12),
+              child: GlassmorphicCard(
+                borderRadius: 16,
+                enableBlur: false,
+                child: ListTile(
+                  leading: Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: colors.accent.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Center(
+                      child: FaIcon(FontAwesomeIcons.folder, color: colors.accent, size: 17),
+                    ),
                   ),
-                  child: Center(
-                    child: FaIcon(FontAwesomeIcons.folder, color: accentColor, size: 16),
+                  title: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyles.titleMedium(color: colors.textPrimary).copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
+                  subtitle: Text(
+                    l10n.songsCount(folderSongs.length),
+                    style: AppTextStyles.labelSmall(color: colors.textSecondary),
+                  ),
+                  trailing: IconButton(
+                    tooltip: l10n.playAll,
+                    icon: FaIcon(FontAwesomeIcons.circlePlay, color: colors.accent, size: 20),
+                    onPressed: () => ref.read(playerProvider.notifier).play(
+                      folderSongs.first,
+                      queue: folderSongs,
+                      index: 0,
+                    ),
+                  ),
+                  onTap: () {
+                    final encoded = Uri.encodeQueryComponent(entry.key);
+                    context.push('/library/detail/folder?name=$encoded');
+                  },
                 ),
-                title: Text(_folderName(folderPath), style: AppTextStyles.titleMedium().copyWith(fontWeight: FontWeight.w700)),
-                subtitle: Text(
-                  '$count ${count == 1 ? 'song' : 'songs'}',
-                  style: AppTextStyles.labelSmall(color: subtextColor).copyWith(fontWeight: FontWeight.w600),
-                ),
-                trailing: FaIcon(FontAwesomeIcons.chevronRight, color: subtextColor, size: 14),
-                onTap: () {
-                  context.push(
-                    '${AppRoutes.library}/detail',
-                    extra: {
-                      'title': _folderName(folderPath),
-                      'type': 'folder',
-                      'songs': folderSongs,
-                      'subtitle': null,
-                    },
-                  );
-                },
               ),
             );
           },
         );
       },
-    );
-  }
-}
-
-class _ShimmerList extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    return Shimmer.fromColors(
-      baseColor: AppColorsLight.primary.withAlpha(100),
-      highlightColor: AppColorsLight.secondary.withAlpha(100),
-      child: ListView.builder(
-        padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH, vertical: 12),
-        itemCount: 5,
-        itemBuilder: (_, _) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8.0),
-          child: Row(
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: AppColorsLight.primary,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(height: 14, width: 160, color: AppColorsLight.primary),
-                    const SizedBox(height: 6),
-                    Container(height: 12, width: 70, color: AppColorsLight.primary),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

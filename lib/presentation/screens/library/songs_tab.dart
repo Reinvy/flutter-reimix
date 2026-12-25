@@ -1,24 +1,27 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-import 'package:shimmer/shimmer.dart';
 
-import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_dimensions.dart';
-import '../../../core/constants/app_strings.dart';
 import '../../../core/constants/app_text_styles.dart';
-import '../../../core/theme/mood_theme.dart';
+import '../../../core/l10n/app_localizations.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../domain/entities/song.dart';
 import '../../providers/library_provider.dart';
-import '../../providers/mood_provider.dart';
 import '../../providers/player_provider.dart';
-import '../../widgets/song_list_tile.dart';
+import '../../widgets/glassmorphic_card.dart';
+import '../../widgets/mood_tag_sheet.dart';
+import '../../widgets/playlist_picker_sheet.dart';
 import '../../widgets/reimix_dialog.dart';
+import '../../widgets/reimix_empty_state.dart';
+import '../../widgets/reimix_snackbar.dart';
+import '../../widgets/song_list_tile.dart';
 
 enum _SortMode { title, artist, album, dateAdded, duration }
 
 class SongsTab extends ConsumerStatefulWidget {
-  const SongsTab({super.key});
+  final String filterQuery;
+  const SongsTab({super.key, this.filterQuery = ''});
 
   @override
   ConsumerState<SongsTab> createState() => _SongsTabState();
@@ -26,410 +29,385 @@ class SongsTab extends ConsumerStatefulWidget {
 
 class _SongsTabState extends ConsumerState<SongsTab> {
   _SortMode _sort = _SortMode.title;
+  bool _ascending = true;
+  bool _compact = false;
+  bool _multiSelect = false;
+  final Set<int> _selectedIds = {};
 
-  List<Song> _sorted(List<Song> songs) {
-    final list = [...songs];
-    switch (_sort) {
-      case _SortMode.title:
-        list.sort((a, b) => a.title.compareTo(b.title));
-      case _SortMode.artist:
-        list.sort((a, b) => (a.artist ?? '').compareTo(b.artist ?? ''));
-      case _SortMode.album:
-        list.sort((a, b) => (a.album ?? '').compareTo(b.album ?? ''));
-      case _SortMode.dateAdded:
-        list.sort((a, b) => b.dateAdded.compareTo(a.dateAdded));
-      case _SortMode.duration:
-        list.sort((a, b) => b.durationMs.compareTo(a.durationMs));
-    }
+  List<Song> _filteredSorted(List<Song> songs) {
+    final q = widget.filterQuery;
+    final list = q.isEmpty
+        ? List<Song>.from(songs)
+        : songs
+              .where(
+                (s) =>
+                    s.title.toLowerCase().contains(q) ||
+                    (s.artist?.toLowerCase().contains(q) ?? false) ||
+                    (s.album?.toLowerCase().contains(q) ?? false),
+              )
+              .toList();
+
+    int cmp(Song a, Song b) => switch (_sort) {
+      _SortMode.title => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+      _SortMode.artist => (a.artist ?? '').toLowerCase().compareTo((b.artist ?? '').toLowerCase()),
+      _SortMode.album => (a.album ?? '').toLowerCase().compareTo((b.album ?? '').toLowerCase()),
+      _SortMode.dateAdded => a.dateAdded.compareTo(b.dateAdded),
+      _SortMode.duration => a.durationMs.compareTo(b.durationMs),
+    };
+
+    list.sort((a, b) => _ascending ? cmp(a, b) : cmp(b, a));
     return list;
+  }
+
+  void _toggleSelection(int id) {
+    setState(() {
+      if (_selectedIds.contains(id)) {
+        _selectedIds.remove(id);
+        if (_selectedIds.isEmpty) _multiSelect = false;
+      } else {
+        _selectedIds.add(id);
+      }
+    });
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
     final asyncSongs = ref.watch(libraryProvider);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    
-    // Mood-specific styles
-    final selectedMood = ref.watch(moodProvider);
-    final moodColors = MoodTheme.of(selectedMood);
-    final accentColor = moodColors.accent;
-    final subtextColor = isDark ? AppColorsDark.subtext : AppColorsLight.subtext;
+    final currentSongId = ref.watch(playerProvider.select((s) => s.currentSong?.id));
 
-    // Show a petal-burst snackbar each time the library finishes scanning.
     ref.listen<int>(scanCompleteCountProvider, (prev, next) {
       if (next > (prev ?? 0)) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Row(children: [Text('🌸 Library scanned!')]),
-            behavior: SnackBarBehavior.floating,
-            duration: Duration(seconds: 3),
-          ),
-        );
+        showReimixSnackBar(context, l10n.libraryScanned);
       }
     });
 
     return asyncSongs.when(
-      loading: () => _ShimmerList(),
-      error: (e, _) => Center(child: Text('Error: $e', style: AppTextStyles.bodyMedium())),
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (e, _) => ReimixEmptyState(
+        icon: FontAwesomeIcons.circleExclamation,
+        title: '$e',
+        actionLabel: l10n.retry,
+        onAction: () => ref.read(libraryProvider.notifier).scan(),
+      ),
       data: (songs) {
         if (songs.isEmpty) {
-          return _AnimatedEmptyState(onScan: () => ref.read(libraryProvider.notifier).scan());
+          return ReimixEmptyState(
+            icon: FontAwesomeIcons.music,
+            title: l10n.noMusicFound,
+            actionLabel: l10n.scanNow,
+            onAction: () => ref.read(libraryProvider.notifier).scan(),
+          );
         }
-        final sorted = _sorted(songs);
-        return Column(
+
+        final visible = _filteredSorted(songs);
+        final selectedSongs = visible.where((s) => _selectedIds.contains(s.id)).toList();
+
+        return Stack(
           children: [
-            // Sort bar
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppDimensions.screenPaddingH,
-                vertical: AppDimensions.sp8,
-              ),
-              child: Row(
-                children: [
-                  Text(
-                    '${songs.length} songs',
-                    style: AppTextStyles.labelSmall(color: subtextColor).copyWith(
-                      fontWeight: FontWeight.w700,
+            Column(
+              children: [
+                // ── Action / Sort Toolbar ─────────────────────────────────
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppDimensions.screenPaddingH,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    children: [
+                      Text(
+                        l10n.songsCount(visible.length),
+                        style: AppTextStyles.labelSmall(color: colors.textSecondary),
+                      ),
+                      const Spacer(),
+                      InkWell(
+                        onTap: () => _showSortDialog(context, colors),
+                        borderRadius: BorderRadius.circular(10),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          child: Row(
+                            children: [
+                              FaIcon(FontAwesomeIcons.sort, size: 12, color: colors.accent),
+                              const SizedBox(width: 5),
+                              Text(
+                                l10n.sort,
+                                style: AppTextStyles.labelSmall(color: colors.accent).copyWith(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: _ascending ? l10n.ascending : l10n.descending,
+                        icon: FaIcon(
+                          _ascending
+                              ? FontAwesomeIcons.arrowUpShortWide
+                              : FontAwesomeIcons.arrowDownWideShort,
+                          size: 14,
+                          color: colors.accent,
+                        ),
+                        padding: const EdgeInsets.all(6),
+                        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                        onPressed: () => setState(() => _ascending = !_ascending),
+                      ),
+                      IconButton(
+                        tooltip: _compact ? 'Standard' : 'Compact',
+                        icon: FaIcon(
+                          _compact ? FontAwesomeIcons.bars : FontAwesomeIcons.gripLines,
+                          size: 14,
+                          color: colors.textSecondary,
+                        ),
+                        padding: const EdgeInsets.all(6),
+                        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                        onPressed: () => setState(() => _compact = !_compact),
+                      ),
+                      IconButton(
+                        tooltip: l10n.multiSelect,
+                        icon: FaIcon(
+                          _multiSelect ? FontAwesomeIcons.solidSquareCheck : FontAwesomeIcons.squareCheck,
+                          size: 14,
+                          color: _multiSelect ? colors.accent : colors.textSecondary,
+                        ),
+                        padding: const EdgeInsets.all(6),
+                        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                        onPressed: () => setState(() {
+                          _multiSelect = !_multiSelect;
+                          if (!_multiSelect) _selectedIds.clear();
+                        }),
+                      ),
+                    ],
+                  ),
+                ),
+
+                // ── Song List ─────────────────────────────────────────────
+                Expanded(
+                  child: RefreshIndicator(
+                    color: colors.accent,
+                    onRefresh: () => ref.read(libraryProvider.notifier).scan(),
+                    child: ListView.builder(
+                      padding: EdgeInsets.only(
+                        bottom: currentSongId != null ? 186 : 112,
+                      ),
+                      itemCount: visible.length + 1,
+                      itemBuilder: (context, i) {
+                        if (i == 0) {
+                          return _QuickPlayRow(songs: visible);
+                        }
+                        final idx = i - 1;
+                        final song = visible[idx];
+                        return SongListTile(
+                          song: song,
+                          isPlaying: currentSongId == song.id,
+                          isCompact: _compact,
+                          isSelectable: _multiSelect,
+                          isSelected: _selectedIds.contains(song.id),
+                          onTap: () {
+                            if (_multiSelect) {
+                              _toggleSelection(song.id);
+                            } else {
+                              ref
+                                  .read(playerProvider.notifier)
+                                  .play(song, queue: visible, index: idx);
+                            }
+                          },
+                          onLongPress: _multiSelect
+                              ? () => _toggleSelection(song.id)
+                              : () {
+                                  setState(() {
+                                    _multiSelect = true;
+                                    _selectedIds.add(song.id);
+                                  });
+                                },
+                        );
+                      },
                     ),
                   ),
-                  const Spacer(),
-                  GestureDetector(
-                    onTap: () => _showSortDialog(context, accentColor),
-                    child: Row(
-                      children: [
-                        FaIcon(FontAwesomeIcons.sort, size: 14, color: accentColor),
-                        const SizedBox(width: 6),
-                        Text('Sort', style: AppTextStyles.bodyMedium(color: accentColor).copyWith(
-                          fontWeight: FontWeight.w700,
-                        )),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
-            Expanded(
-              child: RefreshIndicator(
-                color: accentColor,
-                onRefresh: () => ref.read(libraryProvider.notifier).scan(),
-                child: ListView.builder(
-                  padding: EdgeInsets.zero,
-                  itemCount: sorted.length + 2,
-                  itemBuilder: (context, i) {
-                    if (i == 0) {
-                      return _buildShuffleHero(context, sorted, accentColor);
-                    }
-                    if (i == sorted.length + 1) {
-                      return SizedBox(height: ref.watch(playerProvider).currentSong != null ? 170 : 100);
-                    }
-                    final songIndex = i - 1;
-                    final song = sorted[songIndex];
-                    final currentSong = ref.watch(playerProvider).currentSong;
-                    return SongListTile(
-                      song: song,
-                      isPlaying: currentSong?.id == song.id,
-                      onTap: () =>
-                          ref.read(playerProvider.notifier).play(song, queue: sorted, index: songIndex),
-                    );
-                  },
+
+            // ── Floating Multi-Select Batch Action Bar ───────────────────
+            if (_multiSelect && _selectedIds.isNotEmpty)
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: currentSongId != null ? 176 : 96,
+                child: GlassmorphicCard(
+                  borderRadius: 20,
+                  blurSigma: 20,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  child: Row(
+                    children: [
+                      Text(
+                        '${_selectedIds.length} ${l10n.selected}',
+                        style: AppTextStyles.labelSmall(color: colors.accent).copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        tooltip: l10n.addToQueue,
+                        icon: FaIcon(FontAwesomeIcons.listUl, size: 15, color: colors.textPrimary),
+                        onPressed: () async {
+                          await ref.read(playerProvider.notifier).addAllToQueue(selectedSongs);
+                          if (!context.mounted) return;
+                          showReimixSnackBar(context, l10n.addedToQueue);
+                          setState(() {
+                            _multiSelect = false;
+                            _selectedIds.clear();
+                          });
+                        },
+                      ),
+                      IconButton(
+                        tooltip: l10n.addToPlaylist,
+                        icon: FaIcon(
+                          FontAwesomeIcons.circlePlus,
+                          size: 16,
+                          color: colors.textPrimary,
+                        ),
+                        onPressed: () async {
+                          await showPlaylistPickerSheet(context, songs: selectedSongs);
+                          if (!mounted) return;
+                          setState(() {
+                            _multiSelect = false;
+                            _selectedIds.clear();
+                          });
+                        },
+                      ),
+                      IconButton(
+                        tooltip: l10n.moodTags,
+                        icon: FaIcon(FontAwesomeIcons.tags, size: 15, color: colors.textPrimary),
+                        onPressed: () async {
+                          await showMoodTagSheet(context, songs: selectedSongs);
+                          if (!mounted) return;
+                          setState(() {
+                            _multiSelect = false;
+                            _selectedIds.clear();
+                          });
+                        },
+                      ),
+                      IconButton(
+                        tooltip: l10n.cancel,
+                        icon: FaIcon(FontAwesomeIcons.xmark, size: 15, color: colors.textSecondary),
+                        onPressed: () => setState(() {
+                          _multiSelect = false;
+                          _selectedIds.clear();
+                        }),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
           ],
         );
       },
     );
   }
 
-  Widget _buildShuffleHero(BuildContext context, List<Song> songs, Color accentColor) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppDimensions.screenPaddingH,
-        vertical: AppDimensions.sp12,
-      ),
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
-              accentColor.withAlpha(220),
-              accentColor.withAlpha(140),
-            ],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: [
-            BoxShadow(
-              color: accentColor.withAlpha(60),
-              blurRadius: 10,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 50,
-              height: 50,
-              decoration: BoxDecoration(
-                color: Colors.white.withAlpha(50),
-                shape: BoxShape.circle,
-              ),
-              child: const Center(
-                child: FaIcon(
-                  FontAwesomeIcons.compactDisc,
-                  color: Colors.white,
-                  size: 24,
-                ),
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Quick Shuffle Play',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Play your library songs in random order',
-                    style: TextStyle(
-                      color: Colors.white.withAlpha(220),
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            GestureDetector(
-              onTap: () {
-                if (songs.isNotEmpty) {
-                  final shuffled = List<Song>.from(songs)..shuffle();
-                  ref.read(playerProvider.notifier).play(
-                    shuffled.first,
-                    queue: shuffled,
-                    index: 0,
-                  );
-                } else {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('No songs in library to play.')),
-                  );
-                }
-              },
-              child: Container(
-                width: 44,
-                height: 44,
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  shape: BoxShape.circle,
-                ),
-                child: Center(
-                  child: FaIcon(
-                    FontAwesomeIcons.play,
-                    color: accentColor,
-                    size: 14,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showSortDialog(BuildContext context, Color accentColor) {
-    showDialog<void>(
-      context: context,
-      barrierColor: Colors.black.withAlpha(80),
-      builder: (dialogContext) => _SortDialog(
-        current: _sort,
-        accentColor: accentColor,
-        onSelected: (s) {
-          setState(() => _sort = s);
-          Navigator.pop(dialogContext);
-        },
-      ),
-    );
-  }
-}
-
-// ── Shimmer loading list ──────────────────────────────────────────────────────
-
-class _ShimmerList extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    return Shimmer.fromColors(
-      baseColor: AppColorsLight.primary.withAlpha(100),
-      highlightColor: AppColorsLight.secondary.withAlpha(100),
-      child: ListView.builder(
-        itemCount: 10,
-        itemBuilder: (_, _) => Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppDimensions.screenPaddingH,
-            vertical: AppDimensions.sp8,
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: AppDimensions.albumArtListSize,
-                height: AppDimensions.albumArtListSize,
-                decoration: BoxDecoration(
-                  color: AppColorsLight.primary,
-                  borderRadius: BorderRadius.circular(AppDimensions.radiusAlbumArtList),
-                ),
-              ),
-              const SizedBox(width: AppDimensions.sp12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(height: 14, width: 140, color: AppColorsLight.primary),
-                    const SizedBox(height: 6),
-                    Container(height: 12, width: 90, color: AppColorsLight.primary),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// ── Sort dialog ──────────────────────────────────────────────────────────────
-
-class _SortDialog extends StatelessWidget {
-  final _SortMode current;
-  final Color accentColor;
-  final ValueChanged<_SortMode> onSelected;
-
-  const _SortDialog({
-    required this.current,
-    required this.accentColor,
-    required this.onSelected,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final textColor = isDark ? AppColorsDark.onBackground : AppColorsLight.onBackground;
-
+  void _showSortDialog(BuildContext context, ReimixThemeColors colors) {
+    final l10n = context.l10n;
     final options = [
-      (_SortMode.title, 'Title', FontAwesomeIcons.arrowDownAZ),
-      (_SortMode.artist, 'Artist', FontAwesomeIcons.user),
-      (_SortMode.album, 'Album', FontAwesomeIcons.compactDisc),
-      (_SortMode.dateAdded, 'Date Added', FontAwesomeIcons.calendar),
-      (_SortMode.duration, 'Duration', FontAwesomeIcons.clock),
+      (_SortMode.title, l10n.sortTitle, FontAwesomeIcons.arrowDownAZ),
+      (_SortMode.artist, l10n.sortArtist, FontAwesomeIcons.user),
+      (_SortMode.album, l10n.sortAlbum, FontAwesomeIcons.compactDisc),
+      (_SortMode.dateAdded, l10n.sortDateAdded, FontAwesomeIcons.calendar),
+      (_SortMode.duration, l10n.sortDuration, FontAwesomeIcons.clock),
     ];
 
-    return ReimixDialog(
-      title: 'Sort Songs By',
-      icon: FontAwesomeIcons.sort,
-      accentColor: accentColor,
-      body: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: options.map((opt) {
-          final (mode, label, icon) = opt;
-          final isSelected = current == mode;
-
-          return ReimixDialogMenuItem(
-            icon: icon,
-            label: label,
-            onTap: () => onSelected(mode),
-            iconColor: isSelected ? accentColor : accentColor.withValues(alpha: 0.5),
-            textColor: isSelected ? textColor : textColor.withValues(alpha: 0.6),
-            trailing: isSelected
-                ? FaIcon(
-                    FontAwesomeIcons.check,
-                    color: accentColor,
-                    size: 14,
-                  )
-                : null,
-          );
-        }).toList(),
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => ReimixDialog(
+        title: l10n.sortBy,
+        icon: FontAwesomeIcons.sort,
+        accentColor: colors.accent,
+        body: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: options.map((opt) {
+            final (mode, label, icon) = opt;
+            final isSelected = _sort == mode;
+            return ReimixDialogMenuItem(
+              icon: icon,
+              label: label,
+              iconColor: isSelected ? colors.accent : colors.textSecondary,
+              textColor: isSelected ? colors.textPrimary : colors.textSecondary,
+              trailing: isSelected
+                  ? FaIcon(FontAwesomeIcons.check, size: 13, color: colors.accent)
+                  : null,
+              onTap: () {
+                setState(() => _sort = mode);
+                Navigator.pop(ctx);
+              },
+            );
+          }).toList(),
+        ),
       ),
     );
   }
 }
 
-// ── Animated empty state ──────────────────────────────────────────────────────
-
-class _AnimatedEmptyState extends StatefulWidget {
-  final VoidCallback onScan;
-  const _AnimatedEmptyState({required this.onScan});
+class _QuickPlayRow extends ConsumerWidget {
+  final List<Song> songs;
+  const _QuickPlayRow({required this.songs});
 
   @override
-  State<_AnimatedEmptyState> createState() => _AnimatedEmptyStateState();
-}
-
-class _AnimatedEmptyStateState extends State<_AnimatedEmptyState>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-  late final Animation<double> _scale;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 1500))
-      ..repeat(reverse: true);
-    _scale = Tween<double>(
-      begin: 0.88,
-      end: 1.12,
-    ).animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut));
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final accentColor = Theme.of(context).colorScheme.tertiary;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(AppDimensions.sp32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ScaleTransition(
-              scale: _scale,
-              child: FaIcon(FontAwesomeIcons.music, size: 72, color: accentColor.withAlpha(180)),
-            ),
-            const SizedBox(height: AppDimensions.sp24),
-            Text(
-              AppStrings.noMusicFound,
-              textAlign: TextAlign.center,
-              style: AppTextStyles.bodyMedium(),
-            ),
-            const SizedBox(height: AppDimensions.sp24),
-            ElevatedButton.icon(
-              onPressed: widget.onScan,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: accentColor,
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppDimensions.screenPaddingH,
+        4,
+        AppDimensions.screenPaddingH,
+        10,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: FilledButton.icon(
+              onPressed: songs.isEmpty
+                  ? null
+                  : () => ref.read(playerProvider.notifier).play(
+                      songs.first,
+                      queue: songs,
+                      index: 0,
+                    ),
+              style: FilledButton.styleFrom(
+                backgroundColor: colors.accent,
                 foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                padding: const EdgeInsets.symmetric(vertical: 11),
               ),
-              icon: const FaIcon(FontAwesomeIcons.arrowsRotate, size: 16),
-              label: const Text('Scan Now', style: TextStyle(fontWeight: FontWeight.w600)),
+              icon: const FaIcon(FontAwesomeIcons.play, size: 12),
+              label: Text(l10n.playAll, style: const TextStyle(fontWeight: FontWeight.w800)),
             ),
-          ],
-        ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: songs.isEmpty
+                  ? null
+                  : () {
+                      final shuffled = List<Song>.from(songs)..shuffle();
+                      ref.read(playerProvider.notifier).play(
+                        shuffled.first,
+                        queue: shuffled,
+                        index: 0,
+                      );
+                    },
+              style: OutlinedButton.styleFrom(
+                foregroundColor: colors.accent,
+                side: BorderSide(color: colors.accent.withValues(alpha: 0.5)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                padding: const EdgeInsets.symmetric(vertical: 11),
+              ),
+              icon: const FaIcon(FontAwesomeIcons.shuffle, size: 12),
+              label: Text(l10n.shuffle, style: const TextStyle(fontWeight: FontWeight.w800)),
+            ),
+          ),
+        ],
       ),
     );
   }

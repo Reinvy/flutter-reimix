@@ -7,12 +7,17 @@ import 'package:go_router/go_router.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_dimensions.dart';
 import '../../../core/constants/app_strings.dart';
 import '../../../core/constants/app_text_styles.dart';
+import '../../../core/l10n/app_localizations.dart';
 import '../../../core/router/app_router.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../providers/library_provider.dart';
+import '../../providers/mood_provider.dart';
+import '../../providers/settings_provider.dart';
+import '../../widgets/ambient_mood_background.dart';
+import '../../widgets/glassmorphic_card.dart';
 import '../../widgets/reimix_dialog.dart';
 
 class PermissionScreen extends ConsumerStatefulWidget {
@@ -33,10 +38,9 @@ class _PermissionScreenState extends ConsumerState<PermissionScreen>
     super.initState();
     _pulseController = AnimationController(vsync: this, duration: const Duration(seconds: 2))
       ..repeat(reverse: true);
-    _pulseAnimation = Tween<double>(
-      begin: 0.9,
-      end: 1.1,
-    ).animate(CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut));
+    _pulseAnimation = Tween<double>(begin: 0.94, end: 1.06).animate(
+      CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
+    );
   }
 
   @override
@@ -48,213 +52,272 @@ class _PermissionScreenState extends ConsumerState<PermissionScreen>
   Future<void> _requestPermission() async {
     setState(() => _isRequesting = true);
 
-    // Request all required permissions
-    final audioStatus = await Permission.audio.request();
+    try {
+      PermissionStatus audioStatus = PermissionStatus.granted;
+      if (Platform.isAndroid) {
+        final audioReq = await Permission.audio.request();
+        if (audioReq.isGranted) {
+          audioStatus = audioReq;
+        } else {
+          // Fallback for Android 12 and below where READ_EXTERNAL_STORAGE is used.
+          final storageReq = await Permission.storage.request();
+          audioStatus = storageReq.isGranted ? storageReq : audioReq;
+        }
+      } else if (Platform.isIOS) {
+        audioStatus = await Permission.mediaLibrary.request();
+      }
 
-    // READ_MEDIA_IMAGES for album art (Android only)
-    PermissionStatus photosStatus = PermissionStatus.granted;
-    if (Platform.isAndroid) {
-      photosStatus = await Permission.photos.request();
-    }
+      // Notification permission is strictly optional — never blocks onboarding.
+      await Permission.notification.request();
 
-    // POST_NOTIFICATIONS for sleep timer (Android 13+ / iOS)
-    final notifStatus = await Permission.notification.request();
+      if (!mounted) return;
+      if (audioStatus.isGranted) {
+        await _completeOnboarding(scanLocal: true);
+        return;
+      }
 
-    if (!mounted) return;
-
-    final allGranted = audioStatus.isGranted && photosStatus.isGranted && notifStatus.isGranted;
-
-    if (allGranted) {
-      await _onPermissionGranted();
-      return;
-    }
-
-    setState(() => _isRequesting = false);
-
-    final anyPermanentlyDenied =
-        audioStatus.isPermanentlyDenied ||
-        photosStatus.isPermanentlyDenied ||
-        notifStatus.isPermanentlyDenied;
-
-    if (anyPermanentlyDenied) {
-      _showSettingsDialog();
-    } else {
+      setState(() => _isRequesting = false);
+      if (audioStatus.isPermanentlyDenied) {
+        _showSettingsDialog();
+      } else {
+        _showRationaleDialog();
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isRequesting = false);
       _showRationaleDialog();
     }
   }
 
-  Future<void> _onPermissionGranted() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('onboarding_complete', true);
+  Future<void> _completeOnboarding({required bool scanLocal}) async {
+    ref.read(settingsProvider.notifier).update((s) => s.copyWith(onboardingComplete: true));
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(AppStrings.prefOnboardingComplete, true);
+    } catch (_) {}
 
-    // Kick off library scan; errors surface through AsyncValue
-    await ref.read(libraryProvider.notifier).scan();
-
+    if (scanLocal) {
+      await ref.read(libraryProvider.notifier).scan();
+    }
     if (!mounted) return;
     context.go(AppRoutes.homeIndex);
   }
 
   void _showSettingsDialog() {
+    final l10n = context.l10n;
     showDialog<void>(
       context: context,
-      barrierDismissible: false,
-      builder: (ctx) => PopScope(
-        canPop: false,
-        child: ReimixDialog(
-          title: AppStrings.permissionDeniedTitle,
-          icon: FontAwesomeIcons.circleExclamation,
-          body: const Text(
-            AppStrings.permissionDeniedBody,
-            style: TextStyle(height: 1.4),
+      builder: (ctx) => ReimixDialog(
+        title: l10n.permissionDeniedTitle,
+        icon: FontAwesomeIcons.circleExclamation,
+        body: Text(l10n.permissionDeniedBody, style: const TextStyle(height: 1.4)),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              _completeOnboarding(scanLocal: false);
+            },
+            child: Text(l10n.skip),
           ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                openAppSettings();
-              },
-              child: const Text(AppStrings.openSettings),
-            ),
-          ],
-        ),
+          FilledButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              openAppSettings();
+            },
+            child: Text(l10n.openSettings),
+          ),
+        ],
       ),
     );
   }
 
   void _showRationaleDialog() {
+    final l10n = context.l10n;
     showDialog<void>(
       context: context,
-      barrierDismissible: false,
-      builder: (ctx) => PopScope(
-        canPop: false,
-        child: ReimixDialog(
-          title: AppStrings.permissionRetryTitle,
-          icon: FontAwesomeIcons.circleQuestion,
-          body: const Text(
-            AppStrings.permissionRetryBody,
-            style: TextStyle(height: 1.4),
+      builder: (ctx) => ReimixDialog(
+        title: l10n.permissionRetryTitle,
+        icon: FontAwesomeIcons.circleQuestion,
+        body: Text(l10n.permissionRetryBody, style: const TextStyle(height: 1.4)),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              _completeOnboarding(scanLocal: false);
+            },
+            child: Text(l10n.skip),
           ),
-          actions: [
-            TextButton(
-              onPressed: () async {
-                Navigator.of(ctx).pop();
-                await _requestPermission();
-              },
-              child: const Text(AppStrings.grantAccess),
-            ),
-          ],
-        ),
+          FilledButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              _requestPermission();
+            },
+            child: Text(l10n.retry),
+          ),
+        ],
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final textColor = isDark ? AppColorsDark.onBackground : AppColorsLight.onBackground;
-    final subtextColor = isDark ? AppColorsDark.subtext : AppColorsLight.subtext;
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
+    final mood = ref.watch(moodProvider);
 
     return Scaffold(
-      body: Container(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: isDark
-                ? [AppColorsDark.background, AppColorsDark.primary]
-                : [AppColorsLight.background, AppColorsLight.primary],
-          ),
-        ),
+      body: AmbientMoodBackground(
+        mood: mood,
         child: SafeArea(
           child: Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: AppDimensions.screenPaddingH,
-              vertical: AppDimensions.sp32,
+              vertical: AppDimensions.sp24,
             ),
             child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 const Spacer(),
-
-                // Pulsing music icon
                 ScaleTransition(
                   scale: _pulseAnimation,
                   child: Container(
-                    width: 160,
-                    height: 160,
+                    width: 128,
+                    height: 128,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: AppColorsLight.accent.withAlpha(40),
-                      border: Border.all(color: AppColorsLight.accent.withAlpha(80), width: 2),
+                      gradient: LinearGradient(
+                        colors: [colors.accent, colors.secondaryAccent],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: colors.accent.withValues(alpha: 0.40),
+                          blurRadius: 34,
+                          spreadRadius: 4,
+                        ),
+                      ],
                     ),
                     child: const Center(
-                      child: FaIcon(
-                        FontAwesomeIcons.music,
-                        size: 80,
-                        color: AppColorsLight.accent,
-                      ),
+                      child: FaIcon(FontAwesomeIcons.headphones, size: 54, color: Colors.white),
                     ),
                   ),
                 ),
-
                 const SizedBox(height: AppDimensions.sp24),
-
-                Text('🌸', style: Theme.of(context).textTheme.displaySmall),
-
-                const SizedBox(height: AppDimensions.sp24),
-
-                // Title
                 Text(
-                  AppStrings.permissionTitle,
-                  style: AppTextStyles.headlineLarge(color: textColor),
+                  l10n.permissionTitle,
+                  style: AppTextStyles.headlineLarge(color: colors.textPrimary),
                   textAlign: TextAlign.center,
                 ),
-
                 const SizedBox(height: AppDimensions.sp12),
-
-                // Subtitle
                 Text(
-                  AppStrings.permissionSubtext,
-                  style: AppTextStyles.bodyMedium(color: subtextColor),
+                  l10n.permissionSubtext,
+                  style: AppTextStyles.bodyMedium(color: colors.textSecondary),
                   textAlign: TextAlign.center,
                 ),
-
+                const SizedBox(height: AppDimensions.sp24),
+                GlassmorphicCard(
+                  borderRadius: 22,
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    children: [
+                      _HighlightRow(
+                        icon: FontAwesomeIcons.compactDisc,
+                        text: l10n.permissionHighlightLocal,
+                        colors: colors,
+                      ),
+                      const SizedBox(height: 12),
+                      _HighlightRow(
+                        icon: FontAwesomeIcons.wandMagicSparkles,
+                        text: l10n.permissionHighlightMood,
+                        colors: colors,
+                      ),
+                      const SizedBox(height: 12),
+                      _HighlightRow(
+                        icon: FontAwesomeIcons.sliders,
+                        text: l10n.permissionHighlightStudio,
+                        colors: colors,
+                      ),
+                    ],
+                  ),
+                ),
                 const Spacer(),
-
-                // CTA button
                 SizedBox(
                   width: double.infinity,
-                  height: 56,
-                  child: ElevatedButton(
+                  height: 54,
+                  child: FilledButton(
                     onPressed: _isRequesting ? null : _requestPermission,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColorsLight.accent,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: colors.accent,
                       foregroundColor: Colors.white,
-                      disabledBackgroundColor: AppColorsLight.accent.withAlpha(120),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(AppDimensions.radiusButtonPrimary),
                       ),
-                      elevation: 0,
                     ),
                     child: _isRequesting
                         ? const SizedBox(
-                            width: 24,
-                            height: 24,
+                            width: 22,
+                            height: 22,
                             child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
                           )
                         : Text(
-                            AppStrings.grantAccess,
-                            style: AppTextStyles.titleLarge(color: Colors.white),
+                            l10n.grantAccess,
+                            style: AppTextStyles.titleMedium(color: Colors.white).copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
                   ),
                 ),
-
-                const SizedBox(height: AppDimensions.sp32),
+                const SizedBox(height: 10),
+                TextButton.icon(
+                  onPressed: _isRequesting ? null : () => _completeOnboarding(scanLocal: false),
+                  icon: FaIcon(FontAwesomeIcons.earthAmericas, size: 14, color: colors.accent),
+                  label: Text(
+                    l10n.skipBrowseOnline,
+                    style: AppTextStyles.titleMedium(color: colors.accent).copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: AppDimensions.sp12),
               ],
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+class _HighlightRow extends StatelessWidget {
+  final FaIconData icon;
+  final String text;
+  final ReimixThemeColors colors;
+
+  const _HighlightRow({required this.icon, required this.text, required this.colors});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: colors.accent.withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Center(child: FaIcon(icon, size: 14, color: colors.accent)),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            text,
+            style: AppTextStyles.bodyMedium(color: colors.textPrimary).copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

@@ -1,142 +1,125 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_strings.dart';
+import '../../../core/l10n/app_localizations.dart';
 import '../../../core/router/app_router.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../providers/mood_provider.dart';
+import '../../providers/settings_provider.dart';
+import '../../widgets/ambient_mood_background.dart';
 import '../../widgets/sakura_overlay.dart';
 
-class SplashScreen extends StatefulWidget {
+class SplashScreen extends ConsumerStatefulWidget {
   const SplashScreen({super.key});
 
   @override
-  State<SplashScreen> createState() => _SplashScreenState();
+  ConsumerState<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMixin {
-  late final AnimationController _fadeController;
-  late final Animation<double> _fadeAnimation;
-  late final AnimationController _shimmerController;
-  late final Animation<double> _shimmerAnimation;
+class _SplashScreenState extends ConsumerState<SplashScreen> with SingleTickerProviderStateMixin {
+  late final AnimationController _introController;
+  late final Animation<double> _fadeAnim;
+  late final Animation<double> _scaleAnim;
 
   @override
   void initState() {
     super.initState();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
 
-    _fadeController = AnimationController(
+    _introController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 800),
+      duration: const Duration(milliseconds: 900),
     );
-    _fadeAnimation = CurvedAnimation(parent: _fadeController, curve: Curves.easeOutCubic);
+    _fadeAnim = CurvedAnimation(parent: _introController, curve: Curves.easeOutCubic);
+    _scaleAnim = Tween<double>(begin: 0.88, end: 1.0).animate(
+      CurvedAnimation(parent: _introController, curve: Curves.easeOutBack),
+    );
 
-    _shimmerController = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 3),
-    )..repeat(reverse: true);
-    _shimmerAnimation = CurvedAnimation(parent: _shimmerController, curve: Curves.easeInOut);
-
-    Future.delayed(const Duration(milliseconds: 350), () {
-      if (mounted) _fadeController.forward();
+    Future.delayed(const Duration(milliseconds: 220), () {
+      if (mounted) _introController.forward();
     });
-
-    Future.delayed(const Duration(milliseconds: 2200), _navigate);
+    Future.delayed(const Duration(milliseconds: 2000), _navigate);
   }
 
   Future<void> _navigate() async {
     if (!mounted) return;
-    final prefs = await SharedPreferences.getInstance();
-    final onboardingComplete = prefs.getBool(AppStrings.prefOnboardingComplete) ?? false;
+    var done = ref.read(settingsProvider).onboardingComplete;
+    if (!done) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        done = prefs.getBool(AppStrings.prefOnboardingComplete) ?? false;
+      } catch (_) {}
+    }
     if (!mounted) return;
-    context.go(onboardingComplete ? AppRoutes.homeIndex : AppRoutes.permission);
+    context.go(done ? AppRoutes.homeIndex : AppRoutes.permission);
   }
 
   @override
   void dispose() {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    _fadeController.dispose();
-    _shimmerController.dispose();
+    _introController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final baseBg = isDark ? AppColorsDark.background : AppColorsLight.background;
-    final tintBg = isDark ? AppColorsDark.primary : AppColorsLight.primary;
-    final onBg = isDark ? AppColorsDark.onBackground : AppColorsLight.onBackground;
-    final subtext = isDark ? AppColorsDark.subtext : AppColorsLight.subtext;
+    final mood = ref.watch(moodProvider);
+    final colors = ReimixThemeColors.of(context);
+    final l10n = context.l10n;
 
     return Scaffold(
-      backgroundColor: baseBg,
-      body: SakuraOverlay(
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            AnimatedBuilder(
-              animation: _shimmerAnimation,
-              builder: (_, _) => Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      Color.lerp(baseBg, tintBg, _shimmerAnimation.value * 0.85)!,
-                      baseBg,
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            Center(
-              child: FadeTransition(
-                opacity: _fadeAnimation,
+      body: AmbientMoodBackground(
+        mood: mood,
+        child: SakuraOverlay(
+          child: Center(
+            child: FadeTransition(
+              opacity: _fadeAnim,
+              child: ScaleTransition(
+                scale: _scaleAnim,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Container(
-                      width: 96,
-                      height: 96,
+                      width: 102,
+                      height: 102,
                       decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFFFFA5BC), AppColorsLight.accent],
+                        gradient: LinearGradient(
+                          colors: [colors.accent, colors.secondaryAccent],
                           begin: Alignment.topLeft,
                           end: Alignment.bottomRight,
                         ),
-                        borderRadius: BorderRadius.circular(28),
+                        borderRadius: BorderRadius.circular(30),
                         boxShadow: [
                           BoxShadow(
-                            color: AppColorsLight.accent.withValues(alpha: 0.35),
-                            blurRadius: 28,
-                            offset: const Offset(0, 10),
+                            color: colors.accent.withValues(alpha: 0.42),
+                            blurRadius: 32,
+                            offset: const Offset(0, 12),
                           ),
                         ],
                       ),
                       child: const Center(
-                        child: FaIcon(
-                          FontAwesomeIcons.music,
-                          color: Colors.white,
-                          size: 44,
-                        ),
+                        child: FaIcon(FontAwesomeIcons.music, color: Colors.white, size: 46),
                       ),
                     ),
-                    const SizedBox(height: 22),
+                    const SizedBox(height: 24),
                     Text(
-                      AppStrings.appName,
+                      l10n.appName,
                       style: Theme.of(context).textTheme.headlineLarge?.copyWith(
-                        color: onBg,
-                        letterSpacing: 3,
+                        color: colors.textPrimary,
+                        letterSpacing: 3.2,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Your mood. Your music.',
+                      l10n.appTagline,
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: subtext,
+                        color: colors.textSecondary,
                         letterSpacing: 0.4,
                       ),
                     ),
@@ -144,7 +127,7 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
                 ),
               ),
             ),
-          ],
+          ),
         ),
       ),
     );

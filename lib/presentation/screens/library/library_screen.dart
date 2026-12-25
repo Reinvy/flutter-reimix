@@ -3,66 +3,69 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:permission_handler/permission_handler.dart';
 
-import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_dimensions.dart';
-import '../../../core/constants/app_strings.dart';
 import '../../../core/constants/app_text_styles.dart';
-import '../../../core/theme/mood_theme.dart';
+import '../../../core/l10n/app_localizations.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/mood_provider.dart';
-import 'songs_tab.dart';
+import '../../widgets/ambient_mood_background.dart';
+import '../../widgets/glassmorphic_card.dart';
 import 'albums_tab.dart';
 import 'artists_tab.dart';
 import 'folders_tab.dart';
+import 'songs_tab.dart';
 
-class LibraryScreen extends ConsumerWidget {
+class LibraryScreen extends ConsumerStatefulWidget {
   const LibraryScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bgColor = isDark ? AppColorsDark.background : AppColorsLight.background;
-    final textColor = isDark ? AppColorsDark.onBackground : AppColorsLight.onBackground;
-    final subtextColor = isDark ? AppColorsDark.subtext : AppColorsLight.subtext;
+  ConsumerState<LibraryScreen> createState() => _LibraryScreenState();
+}
 
-    // Mood-specific styles
-    final selectedMood = ref.watch(moodProvider);
-    final moodColors = MoodTheme.of(selectedMood);
-    final moodBg = moodColors.backgroundFor(Theme.of(context).brightness);
-    final moodAccent = moodColors.accent;
+class _LibraryScreenState extends ConsumerState<LibraryScreen> {
+  final _filterCtrl = TextEditingController();
+  String _filterQuery = '';
 
+  @override
+  void dispose() {
+    _filterCtrl.dispose();
+    super.dispose();
+  }
+
+  String _totalDurationLabel(int totalMs) {
+    final hours = totalMs ~/ 3600000;
+    final mins = (totalMs % 3600000) ~/ 60000;
+    if (hours > 0) return '${hours}h ${mins}m';
+    return '${mins}m';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
+    final mood = ref.watch(moodProvider);
     final libraryState = ref.watch(libraryProvider);
-    final showPermissionBanner = libraryState.hasError;
-    final isLoading = libraryState.isLoading;
+    final songs = libraryState.value ?? const [];
+    final totalMs = songs.fold<int>(0, (sum, s) => sum + s.durationMs);
 
     return DefaultTabController(
       length: 4,
       child: Scaffold(
-        backgroundColor: bgColor,
-        body: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                moodBg.withAlpha(180),
-                bgColor,
-              ],
-              stops: const [0.0, 0.4],
-            ),
-          ),
+        body: AmbientMoodBackground(
+          mood: mood,
           child: SafeArea(
             bottom: false,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // ── Custom Header ─────────────────────────────────────────────
+                // ── Header ──────────────────────────────────────────────────
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
                     AppDimensions.screenPaddingH,
-                    AppDimensions.sp20,
+                    AppDimensions.sp16,
                     AppDimensions.screenPaddingH,
-                    AppDimensions.sp12,
+                    AppDimensions.sp8,
                   ),
                   child: Row(
                     children: [
@@ -70,46 +73,72 @@ class LibraryScreen extends ConsumerWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
-                              children: [
-                                Text(
-                                  'Library',
-                                  style: AppTextStyles.headlineLarge(color: textColor).copyWith(
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Container(
-                                  width: 8,
-                                  height: 8,
-                                  decoration: BoxDecoration(
-                                    color: moodAccent,
-                                    shape: BoxShape.circle,
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: moodAccent.withAlpha(150),
-                                        blurRadius: 6,
-                                        spreadRadius: 2,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 4),
                             Text(
-                              'All your local music in one place',
-                              style: AppTextStyles.bodyMedium(color: subtextColor),
+                              l10n.library,
+                              style: AppTextStyles.headlineLarge(color: colors.textPrimary),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              songs.isEmpty
+                                  ? l10n.librarySubtitle
+                                  : '${l10n.songsCount(songs.length)} • ${_totalDurationLabel(totalMs)}',
+                              style: AppTextStyles.bodySmall(color: colors.textSecondary),
                             ),
                           ],
                         ),
                       ),
-                      _LibraryScanButton(isLoading: isLoading, accentColor: moodAccent),
+                      _LibraryScanButton(
+                        isLoading: libraryState.isLoading,
+                        accentColor: colors.accent,
+                      ),
                     ],
                   ),
                 ),
 
-                // ── Tab Bar (Capsule Style) ───────────────────────────────────
+                // ── Inline Filter Bar ───────────────────────────────────────
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppDimensions.screenPaddingH,
+                    vertical: 6,
+                  ),
+                  child: GlassmorphicCard(
+                    borderRadius: 16,
+                    enableBlur: false,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: TextField(
+                      controller: _filterCtrl,
+                      onChanged: (v) => setState(() => _filterQuery = v.trim().toLowerCase()),
+                      style: AppTextStyles.bodyMedium(color: colors.textPrimary),
+                      decoration: InputDecoration(
+                        border: InputBorder.none,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(vertical: 11),
+                        hintText: l10n.filterHint,
+                        hintStyle: AppTextStyles.bodyMedium(color: colors.textSecondary),
+                        icon: FaIcon(
+                          FontAwesomeIcons.magnifyingGlass,
+                          size: 13,
+                          color: colors.textSecondary,
+                        ),
+                        suffixIcon: _filterQuery.isNotEmpty
+                            ? IconButton(
+                                icon: FaIcon(
+                                  FontAwesomeIcons.xmark,
+                                  size: 13,
+                                  color: colors.textSecondary,
+                                ),
+                                onPressed: () {
+                                  _filterCtrl.clear();
+                                  setState(() => _filterQuery = '');
+                                },
+                              )
+                            : null,
+                      ),
+                    ),
+                  ),
+                ),
+
+                // ── Capsule Tab Bar ─────────────────────────────────────────
                 Container(
                   margin: const EdgeInsets.symmetric(
                     horizontal: AppDimensions.screenPaddingH,
@@ -117,63 +146,62 @@ class LibraryScreen extends ConsumerWidget {
                   ),
                   padding: const EdgeInsets.all(4),
                   decoration: BoxDecoration(
-                    color: isDark ? AppColorsDark.surface.withAlpha(150) : AppColorsLight.surface.withAlpha(150),
+                    color: colors.glassFill,
                     borderRadius: BorderRadius.circular(24),
-                    border: Border.all(
-                      color: moodAccent.withAlpha(40),
-                      width: 1,
-                    ),
+                    border: Border.all(color: colors.glassBorder, width: 0.8),
                   ),
                   child: TabBar(
                     dividerColor: Colors.transparent,
                     indicator: BoxDecoration(
                       borderRadius: BorderRadius.circular(20),
-                      color: moodAccent,
+                      color: colors.accent,
                       boxShadow: [
                         BoxShadow(
-                          color: moodAccent.withAlpha(80),
-                          blurRadius: 8,
+                          color: colors.accent.withValues(alpha: 0.35),
+                          blurRadius: 10,
                           offset: const Offset(0, 2),
                         ),
                       ],
                     ),
                     indicatorSize: TabBarIndicatorSize.tab,
                     labelColor: Colors.white,
-                    unselectedLabelColor: subtextColor,
+                    unselectedLabelColor: colors.textSecondary,
                     labelStyle: AppTextStyles.labelSmall().copyWith(fontWeight: FontWeight.w800),
-                    unselectedLabelStyle: AppTextStyles.labelSmall().copyWith(fontWeight: FontWeight.w600),
-                    tabs: const [
-                      Tab(text: AppStrings.songs),
-                      Tab(text: AppStrings.albums),
-                      Tab(text: AppStrings.artists),
-                      Tab(text: AppStrings.folders),
+                    unselectedLabelStyle: AppTextStyles.labelSmall().copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                    tabs: [
+                      Tab(text: l10n.songs),
+                      Tab(text: l10n.albums),
+                      Tab(text: l10n.artists),
+                      Tab(text: l10n.folders),
                     ],
                   ),
                 ),
 
-                if (showPermissionBanner)
+                if (libraryState.hasError)
                   MaterialBanner(
-                    backgroundColor: isDark ? AppColorsDark.surface : AppColorsLight.surface,
-                    leading: FaIcon(FontAwesomeIcons.folderOpen, color: moodAccent, size: 20),
+                    backgroundColor: colors.surfaceElevated,
+                    leading: FaIcon(FontAwesomeIcons.folderOpen, color: colors.accent, size: 18),
                     content: Text(
-                      AppStrings.storagePermissionBanner,
-                      style: AppTextStyles.bodyMedium(color: textColor),
+                      l10n.storagePermissionBanner,
+                      style: AppTextStyles.bodySmall(color: colors.textPrimary),
                     ),
                     actions: [
                       TextButton(
                         onPressed: openAppSettings,
-                        child: Text(AppStrings.openSettings, style: TextStyle(color: moodAccent)),
+                        child: Text(l10n.openSettings, style: TextStyle(color: colors.accent)),
                       ),
                     ],
                   ),
 
-                const Expanded(
+                Expanded(
                   child: TabBarView(
                     children: [
-                      SongsTab(),
-                      AlbumsTab(),
-                      ArtistsTab(),
-                      FoldersTab(),
+                      SongsTab(filterQuery: _filterQuery),
+                      AlbumsTab(filterQuery: _filterQuery),
+                      ArtistsTab(filterQuery: _filterQuery),
+                      FoldersTab(filterQuery: _filterQuery),
                     ],
                   ),
                 ),
@@ -189,29 +217,21 @@ class LibraryScreen extends ConsumerWidget {
 class _LibraryScanButton extends ConsumerStatefulWidget {
   final bool isLoading;
   final Color accentColor;
-
-  const _LibraryScanButton({
-    required this.isLoading,
-    required this.accentColor,
-  });
+  const _LibraryScanButton({required this.isLoading, required this.accentColor});
 
   @override
   ConsumerState<_LibraryScanButton> createState() => _LibraryScanButtonState();
 }
 
-class _LibraryScanButtonState extends ConsumerState<_LibraryScanButton> with SingleTickerProviderStateMixin {
+class _LibraryScanButtonState extends ConsumerState<_LibraryScanButton>
+    with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl;
 
   @override
   void initState() {
     super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 2),
-    );
-    if (widget.isLoading) {
-      _ctrl.repeat();
-    }
+    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 1200));
+    if (widget.isLoading) _ctrl.repeat();
   }
 
   @override
@@ -221,6 +241,7 @@ class _LibraryScanButtonState extends ConsumerState<_LibraryScanButton> with Sin
       _ctrl.repeat();
     } else {
       _ctrl.stop();
+      _ctrl.reset();
     }
   }
 
@@ -232,15 +253,18 @@ class _LibraryScanButtonState extends ConsumerState<_LibraryScanButton> with Sin
 
   @override
   Widget build(BuildContext context) {
-    return RotationTransition(
-      turns: _ctrl,
-      child: IconButton(
-        icon: const FaIcon(FontAwesomeIcons.arrowsRotate),
-        color: widget.accentColor,
-        iconSize: 18,
-        onPressed: widget.isLoading
-            ? null
-            : () => ref.read(libraryProvider.notifier).scan(),
+    return GlassmorphicCard(
+      width: 42,
+      height: 42,
+      borderRadius: 14,
+      enableBlur: false,
+      child: RotationTransition(
+        turns: _ctrl,
+        child: IconButton(
+          tooltip: context.l10n.rescanLibrary,
+          icon: FaIcon(FontAwesomeIcons.arrowsRotate, size: 15, color: widget.accentColor),
+          onPressed: widget.isLoading ? null : () => ref.read(libraryProvider.notifier).scan(),
+        ),
       ),
     );
   }
