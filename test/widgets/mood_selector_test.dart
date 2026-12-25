@@ -42,9 +42,13 @@ void main() {
 
     final playbackSubject = BehaviorSubject<PlaybackState>.seeded(PlaybackState());
     when(() => mockHandler.positionStream).thenAnswer((_) => const Stream.empty());
+    when(() => mockHandler.durationStream).thenAnswer((_) => const Stream.empty());
+    when(() => mockHandler.bitrateStream).thenAnswer((_) => const Stream.empty());
     when(() => mockHandler.playingStream).thenAnswer((_) => const Stream.empty());
     when(() => mockHandler.playbackState).thenAnswer((_) => playbackSubject);
     when(() => mockHandler.mediaItem).thenAnswer((_) => BehaviorSubject<MediaItem?>.seeded(null));
+    when(() => mockHandler.currentBitrate).thenReturn(null);
+    when(() => mockHandler.currentIndex).thenReturn(0);
   });
 
   group('MoodSelector – rendering', () {

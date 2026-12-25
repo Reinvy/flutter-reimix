@@ -7,22 +7,28 @@ import 'di_providers.dart';
 
 export 'di_providers.dart' show lyricsRepositoryProvider;
 
-// ── Lyrics Notifier ───────────────────────────────────────────────────────────
-
 /// State for the lyrics loading process.
 class LyricsState {
+  final int? songId;
   final bool isLoading;
   final Lyrics? lyrics;
   final bool notFound;
 
   const LyricsState({
+    this.songId,
     this.isLoading = false,
     this.lyrics,
     this.notFound = false,
   });
 
-  LyricsState copyWith({bool? isLoading, Lyrics? lyrics, bool? notFound}) {
+  LyricsState copyWith({
+    int? songId,
+    bool? isLoading,
+    Lyrics? lyrics,
+    bool? notFound,
+  }) {
     return LyricsState(
+      songId: songId ?? this.songId,
       isLoading: isLoading ?? this.isLoading,
       lyrics: lyrics ?? this.lyrics,
       notFound: notFound ?? this.notFound,
@@ -31,44 +37,67 @@ class LyricsState {
 }
 
 class LyricsNotifier extends Notifier<LyricsState> {
+  int _activeRequestId = 0;
+
   @override
   LyricsState build() => const LyricsState();
 
   LyricsRepository get _repo => ref.read(lyricsRepositoryProvider);
 
-  /// Loads lyrics for [song], first from cache, then from LRCLIB if not found.
-  Future<void> loadLyrics(Song song) async {
-    if (state.isLoading) return;
-    state = const LyricsState(isLoading: true);
-
-    final cached = await _repo.getCachedLyrics(song.id);
-    if (!ref.mounted) return;
-    if (cached != null) {
-      state = LyricsState(lyrics: cached);
+  /// Loads lyrics for [song]: cache -> local sidecar `.lrc` -> LRCLIB get/search.
+  /// Guarded with a request token so rapid skips never display stale lyrics.
+  Future<void> loadLyrics(Song song, {bool forceRefresh = false}) async {
+    if (!forceRefresh && state.songId == song.id && (state.isLoading || state.lyrics != null)) {
       return;
     }
 
-    final title = song.title;
-    final artist = song.artist ?? '';
-    final durationSec = song.durationMs > 0 ? song.durationMs ~/ 1000 : null;
+    final requestId = ++_activeRequestId;
+    state = LyricsState(songId: song.id, isLoading: true);
 
+    if (!forceRefresh) {
+      final cached = await _repo.getCachedLyrics(song.id);
+      if (!ref.mounted || requestId != _activeRequestId) return;
+      if (cached != null) {
+        state = LyricsState(songId: song.id, lyrics: cached);
+        return;
+      }
+
+      final localLrc = await _repo.loadLocalLrcFile(song.id, song.filePath);
+      if (!ref.mounted || requestId != _activeRequestId) return;
+      if (localLrc != null) {
+        state = LyricsState(songId: song.id, lyrics: localLrc);
+        return;
+      }
+    }
+
+    final durationSec = song.durationMs > 0 ? song.durationMs ~/ 1000 : null;
     final fetched = await _repo.fetchLyrics(
       songId: song.id,
-      title: title,
-      artist: artist,
+      title: song.title,
+      artist: song.artist ?? '',
       durationSeconds: durationSec,
     );
-    if (!ref.mounted) return;
+    if (!ref.mounted || requestId != _activeRequestId) return;
 
     if (fetched != null) {
-      state = LyricsState(lyrics: fetched);
+      state = LyricsState(songId: song.id, lyrics: fetched);
     } else {
-      state = const LyricsState(notFound: true);
+      state = LyricsState(songId: song.id, notFound: true);
     }
   }
 
-  /// Clears the current lyrics state (e.g., when the song changes).
-  void clear() => state = const LyricsState();
+  /// Saves user-entered plain or LRC lyrics for [song].
+  Future<void> saveCustomLyrics(Song song, String rawText) async {
+    final requestId = ++_activeRequestId;
+    final saved = await _repo.saveCustomLyrics(song.id, rawText);
+    if (!ref.mounted || requestId != _activeRequestId) return;
+    state = LyricsState(songId: song.id, lyrics: saved);
+  }
+
+  void clear() {
+    _activeRequestId++;
+    state = const LyricsState();
+  }
 }
 
 final lyricsProvider = NotifierProvider<LyricsNotifier, LyricsState>(LyricsNotifier.new);

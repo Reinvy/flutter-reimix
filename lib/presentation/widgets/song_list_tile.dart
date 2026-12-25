@@ -259,6 +259,28 @@ class _SongContextSheet extends ConsumerWidget {
             },
           ),
           ReimixDialogMenuItem(
+            icon: FontAwesomeIcons.forwardStep,
+            label: l10n.playNext,
+            onTap: () async {
+              Navigator.pop(context);
+              await ref.read(playerProvider.notifier).playNext(song);
+              if (parentContext.mounted) {
+                showReimixSnackBar(parentContext, parentContext.l10n.addedToPlayNext);
+              }
+            },
+          ),
+          ReimixDialogMenuItem(
+            icon: FontAwesomeIcons.listUl,
+            label: l10n.addToQueue,
+            onTap: () async {
+              Navigator.pop(context);
+              await ref.read(playerProvider.notifier).addToQueue(song);
+              if (parentContext.mounted) {
+                showReimixSnackBar(parentContext, parentContext.l10n.addedToQueue);
+              }
+            },
+          ),
+          ReimixDialogMenuItem(
             icon: FontAwesomeIcons.circlePlus,
             label: l10n.addToPlaylist,
             onTap: () {

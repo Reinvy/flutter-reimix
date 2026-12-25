@@ -4,75 +4,121 @@ import 'dart:io';
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:rxdart/rxdart.dart';
 
 import '../../../core/errors/app_exceptions.dart';
 import '../../../domain/entities/song.dart';
 import '../../../domain/repositories/settings_repository.dart';
 import '../remote/youtube_datasource.dart';
 
-class _YtCacheEntry {
-  final Uri uri;
-  final DateTime resolvedAt;
-  _YtCacheEntry(this.uri, this.resolvedAt);
+/// Metadata for a single Android equalizer band.
+class EqBandInfo {
+  final int index;
+  final double centerFrequencyHz;
+  final double gainDb;
+  final double minDb;
+  final double maxDb;
 
-  bool get isExpired => DateTime.now().difference(resolvedAt).inHours >= 4;
+  const EqBandInfo({
+    required this.index,
+    required this.centerFrequencyHz,
+    required this.gainDb,
+    required this.minDb,
+    required this.maxDb,
+  });
 }
 
-/// Background-capable audio handler.
-///
-/// Extends [BaseAudioHandler] (audio_service) and delegates playback to a
-/// [just_audio] [AudioPlayer] utilizing [ConcatenatingAudioSource] for native queue support.
+/// Background-capable audio handler using `just_audio` 0.10.x playlist APIs,
+/// Android native Equalizer + Loudness Enhancer, safe on-demand YouTube
+/// resolution, and proper per-track bitrate tracking.
 class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
-  final _player = AudioPlayer(
-    handleInterruptions: false, // Handle manually using AudioSession to support settings
-    userAgent:
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-    useProxyForRequestHeaders: false,
-  );
-  final _errorController = StreamController<AudioException>.broadcast();
-  final _ytCache = <String, _YtCacheEntry>{};
-  int? _currentBitrate;
-  int? get currentBitrate => _currentBitrate;
-
-  ConcatenatingAudioSource _playlist = ConcatenatingAudioSource(children: []);
-  List<Song> _queue = [];
-  int _currentIndex = 0;
-
   final SettingsRepository? _settingsRepository;
   final YoutubeDatasource _youtubeDatasource;
+
+  late final AndroidEqualizer? _equalizer;
+  late final AndroidLoudnessEnhancer? _loudnessEnhancer;
+  late final AudioPlayer _player;
+
+  final _errorController = StreamController<AudioException>.broadcast();
+  final _bitrateSubject = BehaviorSubject<int?>.seeded(null);
+  final Map<String, int> _bitrateByPath = {};
+  final Set<int> _resolvedIndices = {};
+
+  final List<StreamSubscription<dynamic>> _subscriptions = [];
+
+  List<Song> _queue = [];
+  int _currentIndex = 0;
+  int _consecutiveErrors = 0;
+  bool _hasPlaylistLoaded = false;
+
+  /// True when platform supports hardware equalizer/loudness effects.
+  bool get isEqualizerSupported => Platform.isAndroid && _equalizer != null;
+
+  int? get currentBitrate {
+    final song = currentSong;
+    if (song == null) return null;
+    if (!song.isOnline) return null;
+    return _bitrateByPath[song.filePath] ?? _bitrateSubject.valueOrNull;
+  }
+
+  Stream<int?> get bitrateStream => _bitrateSubject.stream;
 
   ReimixAudioHandler({
     SettingsRepository? settingsRepository,
     YoutubeDatasource? youtubeDatasource,
   }) : _settingsRepository = settingsRepository,
        _youtubeDatasource = youtubeDatasource ?? YoutubeDatasource() {
+    if (Platform.isAndroid) {
+      final eq = AndroidEqualizer();
+      final loudness = AndroidLoudnessEnhancer();
+      _equalizer = eq;
+      _loudnessEnhancer = loudness;
+      _player = AudioPlayer(
+        handleInterruptions: false,
+        audioPipeline: AudioPipeline(
+          androidAudioEffects: [loudness, eq],
+        ),
+        userAgent: YoutubeDatasource.streamHeaders['User-Agent'],
+        useProxyForRequestHeaders: false,
+      );
+    } else {
+      _equalizer = null;
+      _loudnessEnhancer = null;
+      _player = AudioPlayer(
+        handleInterruptions: false,
+        userAgent: YoutubeDatasource.streamHeaders['User-Agent'],
+        useProxyForRequestHeaders: false,
+      );
+    }
+
     _initAudioSession();
 
-    // Forward just_audio events → audio_service playbackState
-    _player.playbackEventStream.listen(
-      _broadcastState,
-      onError: (Object e, StackTrace st) {
-        _handlePlaybackError(e);
-        _errorController.add(
-          AudioException('Playback error — file may be missing or corrupt.', cause: e),
-        );
-      },
+    _subscriptions.add(
+      _player.playbackEventStream.listen(
+        _broadcastState,
+        onError: (Object e, StackTrace st) {
+          unawaited(_handlePlaybackError(e));
+        },
+      ),
     );
 
-    // Monitor current playing item index and update OS metadata + preload next track
-    _player.currentIndexStream.listen((index) {
-      if (index != null && index >= 0 && index < _queue.length) {
+    _subscriptions.add(
+      _player.currentIndexStream.listen((index) {
+        if (index == null || index < 0 || index >= _queue.length) return;
         _currentIndex = index;
         final song = _queue[_currentIndex];
+        _consecutiveErrors = 0;
         mediaItem.add(song.toMediaItem());
-        
-        // Preload next track
-        _preloadNextSong(index + 1);
-      }
-    });
+        _bitrateSubject.add(song.isOnline ? _bitrateByPath[song.filePath] : null);
 
-    // Auto-advance is handled natively by just_audio because it's a playlist source.
+        // If user jumped/shuffled into an unresolved YouTube track, resolve it now.
+        if (song.isOnline && !_resolvedIndices.contains(index)) {
+          unawaited(_resolveAndReplaceAt(index, autoPlay: _player.playing));
+        }
+        // Preload adjacent tracks without overwriting current bitrate.
+        unawaited(_preloadIndex(index + 1));
+      }),
+    );
   }
 
   Future<void> _initAudioSession() async {
@@ -80,63 +126,58 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
       final session = await AudioSession.instance;
       await session.configure(const AudioSessionConfiguration.music());
 
-      session.interruptionEventStream.listen((event) {
-        final shouldPause = _settingsRepository?.getSettings().audioFocusPause ?? true;
-        if (!shouldPause) return; // Do not pause if disabled in settings
+      _subscriptions.add(
+        session.interruptionEventStream.listen((event) {
+          final shouldPause = _settingsRepository?.getSettings().audioFocusPause ?? true;
+          if (!shouldPause) return;
 
-        if (event.begin) {
-          switch (event.type) {
-            case AudioInterruptionType.duck:
-              _player.setVolume(0.2);
-              break;
-            case AudioInterruptionType.pause:
-            case AudioInterruptionType.unknown:
-              pause();
-              break;
+          if (event.begin) {
+            switch (event.type) {
+              case AudioInterruptionType.duck:
+                _player.setVolume(0.2);
+                break;
+              case AudioInterruptionType.pause:
+              case AudioInterruptionType.unknown:
+                pause();
+                break;
+            }
+          } else {
+            switch (event.type) {
+              case AudioInterruptionType.duck:
+                final savedVol = _settingsRepository?.getSettings().volumeLevel ?? 1.0;
+                _player.setVolume(savedVol);
+                break;
+              case AudioInterruptionType.pause:
+              case AudioInterruptionType.unknown:
+                break;
+            }
           }
-        } else {
-          switch (event.type) {
-            case AudioInterruptionType.duck:
-              _player.setVolume(1.0);
-              break;
-            case AudioInterruptionType.pause:
-              // Optionally resume, but standard is to stay paused after phone calls
-              break;
-            case AudioInterruptionType.unknown:
-              break;
-          }
-        }
-      });
+        }),
+      );
     } catch (_) {}
   }
 
   Future<void> _handlePlaybackError(Object error) async {
-    if (_currentIndex >= 0 && _currentIndex < _queue.length) {
-      final song = _queue[_currentIndex];
-      if (song.filePath.startsWith('youtube://')) {
-        final videoId = song.filePath.replaceFirst('youtube://', '');
-        
-        // Evict expired URL from cache
-        _ytCache.remove(videoId);
-        
-        // Re-resolve URL and replace the active audio source in the playlist
-        try {
-          final position = _player.position;
-          final newSource = await _createAudioSource(song);
-          
-          await _playlist.insert(_currentIndex, newSource);
-          await _playlist.removeAt(_currentIndex + 1);
-          
-          if (_player.playing) {
-            await _player.seek(position);
-            await _player.play();
-          } else {
-            await _player.seek(position);
-          }
-        } catch (_) {
-          // If refresh fails, let the error propagate
-        }
-      }
+    _consecutiveErrors++;
+    final song = currentSong;
+    if (song == null) return;
+
+    // Attempt one YouTube URL refresh if online stream expired.
+    if (song.isOnline && _consecutiveErrors <= 1) {
+      final videoId = song.youtubeVideoId!;
+      _youtubeDatasource.evictMemoryCache(videoId);
+      final refreshed = await _resolveAndReplaceAt(_currentIndex, autoPlay: _player.playing);
+      if (refreshed) return;
+    }
+
+    // Stop auto-skip loops if every track fails consecutively.
+    final isFatalLoop = _consecutiveErrors >= 3 || _consecutiveErrors >= _queue.length;
+    final message = song.isOnline
+        ? 'Could not load online stream for "${song.title}".'
+        : 'Cannot play "${song.title}" — file may be missing or corrupt.';
+    _errorController.add(AudioException(message, cause: error));
+    if (isFatalLoop) {
+      await _player.pause();
     }
   }
 
@@ -170,115 +211,256 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
     );
   }
 
-  Future<Uri> _resolveAudioUri(String filePath) async {
-    if (filePath.startsWith('youtube://')) {
-      final videoId = filePath.replaceFirst('youtube://', '');
-      
-      // 1. Check disk cache first
-      final docsDir = await getApplicationDocumentsDirectory();
-      final cacheDir = Directory('${docsDir.path}/yt_cache');
-      final cacheFile = File('${cacheDir.path}/$videoId.m4a');
-      if (await cacheFile.exists()) {
-        try {
-          await cacheFile.setLastModified(DateTime.now());
-        } catch (_) {}
-        _currentBitrate = -1; // -1 indicates local disk cache
-        return Uri.file(cacheFile.path);
-      }
-      
-      // 2. Check memory cache next
-      final cached = _ytCache[videoId];
-      if (cached != null && !cached.isExpired) {
-        return cached.uri;
-      }
-
-      // 3. Resolve online stream URL
-      final quality = _settingsRepository?.getSettings().streamingQuality ?? 'auto';
-      final maxCacheSizeMb = _settingsRepository?.getSettings().maxCacheSizeMb ?? 500;
-      final (url, bitrate) = await _youtubeDatasource.resolveStreamUri(
-        videoId,
-        quality: quality,
-        maxCacheSizeMb: maxCacheSizeMb,
-      );
-      _currentBitrate = bitrate;
-      return url;
+  Uri _localUriForPath(String filePath) {
+    if (filePath.startsWith('http://') ||
+        filePath.startsWith('https://') ||
+        filePath.startsWith('content://') ||
+        filePath.startsWith('file://')) {
+      return Uri.parse(filePath);
     }
-    _currentBitrate = null; // Local song
-    return Uri.parse(filePath);
+    return Uri.file(filePath);
   }
 
-  Future<AudioSource> _createAudioSource(Song song) async {
-    final resolvedUri = await _resolveAudioUri(song.filePath);
-    final isYoutube = song.filePath.startsWith('youtube://');
-    if (isYoutube) {
+  Future<AudioSource> _createResolvedSource(Song song) async {
+    if (song.isOnline) {
+      final settings = _settingsRepository?.getSettings();
+      final quality = settings?.streamingQuality ?? 'auto';
+      final maxCacheMb = settings?.maxCacheSizeMb ?? 500;
+      final (uri, bitrate) = await _youtubeDatasource.resolveStreamUri(
+        song.youtubeVideoId!,
+        quality: quality,
+        maxCacheSizeMb: maxCacheMb,
+      );
+      _bitrateByPath[song.filePath] = bitrate;
+      if (currentSong?.filePath == song.filePath) {
+        _bitrateSubject.add(bitrate);
+      }
       return AudioSource.uri(
-        resolvedUri,
-        headers: const {
-          'User-Agent':
-              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-          'Accept': '*/*',
-          'Accept-Encoding': 'gzip, deflate, br',
-          'Connection': 'keep-alive',
-          'Origin': 'https://www.youtube.com',
-          'Referer': 'https://www.youtube.com/',
-        },
+        uri,
+        headers: uri.isScheme('file') ? null : YoutubeDatasource.streamHeaders,
         tag: song.toMediaItem(),
       );
     }
-    return AudioSource.uri(resolvedUri, tag: song.toMediaItem());
+    return AudioSource.uri(_localUriForPath(song.filePath), tag: song.toMediaItem());
   }
 
-  Future<void> _preloadNextSong(int index) async {
-    if (index < 0 || index >= _queue.length) return;
-    final nextSong = _queue[index];
-    if (nextSong.filePath.startsWith('youtube://')) {
-      try {
-        final nextSource = await _createAudioSource(nextSong);
-        if (_currentIndex == index - 1) {
-          await _playlist.insert(index, nextSource);
-          await _playlist.removeAt(index + 1);
-        }
-      } catch (_) {}
+  AudioSource _createPlaceholderSource(Song song) {
+    // Use a minimal silent asset/uri placeholder ONLY when unplayed online tracks
+    // sit further down the queue; resolved lazily before/upon selection.
+    return SilenceAudioSource(
+      duration: Duration(milliseconds: song.durationMs > 0 ? song.durationMs : 1000),
+      tag: song.toMediaItem(),
+    );
+  }
+
+  Future<bool> _resolveAndReplaceAt(int index, {bool autoPlay = false}) async {
+    if (index < 0 || index >= _queue.length) return false;
+    final song = _queue[index];
+    if (!song.isOnline) return true;
+
+    try {
+      final position = index == _currentIndex ? _player.position : Duration.zero;
+      final resolved = await _createResolvedSource(song);
+      if (index >= _queue.length || _queue[index].filePath != song.filePath) {
+        return false;
+      }
+      await _player.insertAudioSource(index, resolved);
+      await _player.removeAudioSourceAt(index + 1);
+      _resolvedIndices.add(index);
+
+      if (index == _currentIndex) {
+        if (position > Duration.zero) await _player.seek(position, index: index);
+        if (autoPlay) await _player.play();
+      }
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 
-  // ── Public API ──────────────────────────────────────────────────────────────
+  Future<void> _preloadIndex(int index) async {
+    if (index < 0 || index >= _queue.length) return;
+    if (_resolvedIndices.contains(index)) return;
+    final nextSong = _queue[index];
+    if (!nextSong.isOnline) return;
+    await _resolveAndReplaceAt(index, autoPlay: false);
+  }
 
-  /// Starts playback of [song], replacing the entire [queue].
-  Future<void> playFromSong(Song song, {List<Song>? queue, int queueIndex = 0}) async {
-    _queue = queue ?? [song];
-    _currentIndex = queueIndex;
-    mediaItem.add(song.toMediaItem());
+  // ── Public Playback & Queue API ─────────────────────────────────────────────
+
+  /// Starts playback (or loads paused when [autoPlay] is false) of [song].
+  Future<void> playFromSong(
+    Song song, {
+    List<Song>? queue,
+    int queueIndex = 0,
+    Duration initialPosition = Duration.zero,
+    bool autoPlay = true,
+  }) async {
+    _queue = List<Song>.from(queue ?? [song]);
+    _currentIndex = queueIndex.clamp(0, _queue.length - 1);
+    _resolvedIndices.clear();
+    _consecutiveErrors = 0;
+
+    final activeSong = _queue[_currentIndex];
+    mediaItem.add(activeSong.toMediaItem());
+    _bitrateSubject.add(activeSong.isOnline ? _bitrateByPath[activeSong.filePath] : null);
 
     try {
       final sources = <AudioSource>[];
       for (int i = 0; i < _queue.length; i++) {
         final s = _queue[i];
-        if (i == queueIndex) {
-          sources.add(await _createAudioSource(s));
+        if (i == _currentIndex) {
+          sources.add(await _createResolvedSource(s));
+          _resolvedIndices.add(i);
+        } else if (s.isOnline) {
+          sources.add(_createPlaceholderSource(s));
         } else {
-          // Pre-populate placeholders for YouTube, local source directly for gapless local
-          if (s.filePath.startsWith('youtube://')) {
-            sources.add(AudioSource.uri(Uri.parse('about:blank'), tag: s.toMediaItem()));
-          } else {
-            sources.add(AudioSource.uri(Uri.parse(s.filePath), tag: s.toMediaItem()));
-          }
+          sources.add(AudioSource.uri(_localUriForPath(s.filePath), tag: s.toMediaItem()));
+          _resolvedIndices.add(i);
         }
       }
 
-      _playlist = ConcatenatingAudioSource(children: sources);
-      await _player.setAudioSource(_playlist, initialIndex: queueIndex);
-      await _player.play();
-
-      _preloadNextSong(queueIndex + 1);
+      await _player.setAudioSources(
+        sources,
+        initialIndex: _currentIndex,
+        initialPosition: initialPosition,
+      );
+      _hasPlaylistLoaded = true;
+      if (autoPlay) {
+        await _player.play();
+      }
+      unawaited(_preloadIndex(_currentIndex + 1));
     } catch (e) {
       _errorController.add(
         AudioException(
-          'Cannot play "${song.title}" — file may have been moved or deleted.',
+          'Cannot play "${activeSong.title}" — file may have been moved or deleted.',
           cause: e,
         ),
       );
     }
+  }
+
+  /// Inserts [song] immediately after the currently playing track.
+  Future<void> insertNext(Song song) async {
+    if (_queue.isEmpty || !_hasPlaylistLoaded) {
+      await playFromSong(song);
+      return;
+    }
+    final insertAt = (_currentIndex + 1).clamp(0, _queue.length);
+    final source = song.isOnline
+        ? _createPlaceholderSource(song)
+        : AudioSource.uri(_localUriForPath(song.filePath), tag: song.toMediaItem());
+    _queue.insert(insertAt, song);
+    _shiftResolvedIndicesOnInsert(insertAt);
+    if (!song.isOnline) _resolvedIndices.add(insertAt);
+    await _player.insertAudioSource(insertAt, source);
+    if (song.isOnline && insertAt == _currentIndex + 1) {
+      unawaited(_resolveAndReplaceAt(insertAt));
+    }
+  }
+
+  /// Appends [song] to the end of the queue.
+  Future<void> enqueue(Song song) async {
+    if (_queue.isEmpty || !_hasPlaylistLoaded) {
+      await playFromSong(song);
+      return;
+    }
+    final insertAt = _queue.length;
+    final source = song.isOnline
+        ? _createPlaceholderSource(song)
+        : AudioSource.uri(_localUriForPath(song.filePath), tag: song.toMediaItem());
+    _queue.add(song);
+    if (!song.isOnline) _resolvedIndices.add(insertAt);
+    await _player.addAudioSource(source);
+  }
+
+  /// Appends multiple [songs] to the end of the queue.
+  Future<void> enqueueAll(List<Song> songs) async {
+    if (songs.isEmpty) return;
+    if (_queue.isEmpty || !_hasPlaylistLoaded) {
+      await playFromSong(songs.first, queue: songs, queueIndex: 0);
+      return;
+    }
+    final startIdx = _queue.length;
+    final sources = <AudioSource>[];
+    for (int i = 0; i < songs.length; i++) {
+      final s = songs[i];
+      _queue.add(s);
+      if (s.isOnline) {
+        sources.add(_createPlaceholderSource(s));
+      } else {
+        sources.add(AudioSource.uri(_localUriForPath(s.filePath), tag: s.toMediaItem()));
+        _resolvedIndices.add(startIdx + i);
+      }
+    }
+    await _player.addAudioSources(sources);
+  }
+
+  /// Reorders an item within the active queue.
+  Future<void> moveQueueItem(int oldIndex, int newIndex) async {
+    if (oldIndex < 0 || oldIndex >= _queue.length) return;
+    if (newIndex < 0 || newIndex >= _queue.length) return;
+    if (oldIndex == newIndex) return;
+
+    final item = _queue.removeAt(oldIndex);
+    _queue.insert(newIndex, item);
+
+    final wasResolved = _resolvedIndices.remove(oldIndex);
+    final updated = <int>{};
+    for (final idx in _resolvedIndices) {
+      var mapped = idx;
+      if (oldIndex < idx) mapped -= 1;
+      if (newIndex <= mapped) mapped += 1;
+      updated.add(mapped);
+    }
+    if (wasResolved) updated.add(newIndex);
+    _resolvedIndices
+      ..clear()
+      ..addAll(updated);
+
+    if (oldIndex == _currentIndex) {
+      _currentIndex = newIndex;
+    } else if (oldIndex < _currentIndex && newIndex >= _currentIndex) {
+      _currentIndex -= 1;
+    } else if (oldIndex > _currentIndex && newIndex <= _currentIndex) {
+      _currentIndex += 1;
+    }
+
+    await _player.moveAudioSource(oldIndex, newIndex);
+  }
+
+  /// Jumps directly to [index] in the current queue.
+  Future<void> jumpToIndex(int index) async {
+    if (index < 0 || index >= _queue.length) return;
+    _currentIndex = index;
+    final song = _queue[index];
+    mediaItem.add(song.toMediaItem());
+    if (song.isOnline && !_resolvedIndices.contains(index)) {
+      await _resolveAndReplaceAt(index, autoPlay: true);
+    }
+    await _player.seek(Duration.zero, index: index);
+    await _player.play();
+  }
+
+  /// Clears the queue and stops playback.
+  Future<void> clearQueue() async {
+    _queue.clear();
+    _resolvedIndices.clear();
+    _currentIndex = 0;
+    _hasPlaylistLoaded = false;
+    await _player.stop();
+    await _player.clearAudioSources();
+    mediaItem.add(null);
+    _bitrateSubject.add(null);
+  }
+
+  void _shiftResolvedIndicesOnInsert(int insertAt) {
+    final shifted = <int>{
+      for (final idx in _resolvedIndices) idx >= insertAt ? idx + 1 : idx,
+    };
+    _resolvedIndices
+      ..clear()
+      ..addAll(shifted);
   }
 
   // ── BaseAudioHandler overrides ───────────────────────────────────────────────
@@ -291,6 +473,7 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> stop() async {
+    _hasPlaylistLoaded = false;
     await _player.stop();
     await super.stop();
   }
@@ -336,35 +519,96 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
     await super.setRepeatMode(repeatMode);
   }
 
-  Future<void> setVolume(double volume) => _player.setVolume(volume);
+  Future<void> setVolume(double volume) => _player.setVolume(volume.clamp(0.0, 1.0));
 
   @override
   Future<void> setSpeed(double speed) async {
-    await _player.setSpeed(speed);
+    await _player.setSpeed(speed.clamp(0.5, 2.0));
     await super.setSpeed(speed);
   }
+
+  Future<void> setPitch(double pitch) => _player.setPitch(pitch.clamp(0.5, 2.0));
 
   @override
   Future<void> removeQueueItemAt(int index) async {
     if (index < 0 || index >= _queue.length) return;
     if (_queue.length == 1) {
-      await stop();
+      await clearQueue();
       return;
     }
 
     _queue.removeAt(index);
-    await _playlist.removeAt(index);
+    final shifted = <int>{};
+    for (final idx in _resolvedIndices) {
+      if (idx < index) {
+        shifted.add(idx);
+      } else if (idx > index) {
+        shifted.add(idx - 1);
+      }
+    }
+    _resolvedIndices
+      ..clear()
+      ..addAll(shifted);
+    if (_currentIndex >= _queue.length) {
+      _currentIndex = _queue.length - 1;
+    }
+    await _player.removeAudioSourceAt(index);
   }
 
-  // ── Convenience streams ─────────────────────────────────────────────────────
+  // ── Equalizer & Loudness Effects (Android) ──────────────────────────────────
 
-  Song? get currentSong => _queue.isNotEmpty && _currentIndex < _queue.length ? _queue[_currentIndex] : null;
+  Future<List<EqBandInfo>> getEqualizerParameters() async {
+    if (!isEqualizerSupported) return const [];
+    try {
+      final params = await _equalizer!.parameters;
+      return List.generate(params.bands.length, (i) {
+        final b = params.bands[i];
+        return EqBandInfo(
+          index: i,
+          centerFrequencyHz: b.centerFrequency,
+          gainDb: b.gain,
+          minDb: params.minDecibels,
+          maxDb: params.maxDecibels,
+        );
+      });
+    } catch (_) {
+      return const [];
+    }
+  }
 
-  /// Returns songs in the effective playback order.
-  ///
-  /// When shuffle is enabled, just_audio reorders tracks internally via
-  /// [AudioPlayer.effectiveIndices]. We expose those indices here so that
-  /// [PlayerNotifier] can reflect the correct visible queue order.
+  Future<void> applyEqualizer({
+    required bool enabled,
+    required List<double> bandLevelsDb,
+    required int loudnessGainMb,
+  }) async {
+    if (!isEqualizerSupported) return;
+    try {
+      await _equalizer!.setEnabled(enabled);
+      final params = await _equalizer.parameters;
+      for (int i = 0; i < params.bands.length && i < bandLevelsDb.length; i++) {
+        final clamped = bandLevelsDb[i].clamp(params.minDecibels, params.maxDecibels);
+        await params.bands[i].setGain(clamped);
+      }
+      if (_loudnessEnhancer != null) {
+        await _loudnessEnhancer.setEnabled(enabled && loudnessGainMb > 0);
+        await _loudnessEnhancer.setTargetGain(loudnessGainMb / 100.0);
+      }
+    } catch (_) {}
+  }
+
+  // ── Cache Helpers ───────────────────────────────────────────────────────────
+
+  Future<int> getCacheSizeBytes() => _youtubeDatasource.getCacheSizeBytes();
+
+  Future<void> clearAudioCache() => _youtubeDatasource.clearCache();
+
+  // ── Convenience streams & getters ───────────────────────────────────────────
+
+  Song? get currentSong =>
+      _queue.isNotEmpty && _currentIndex < _queue.length ? _queue[_currentIndex] : null;
+
+  int get currentIndex => _currentIndex;
+
   List<Song> get currentQueue {
     final effective = _player.effectiveIndices;
     if (effective.length == _queue.length) {
@@ -373,8 +617,6 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
     return List.unmodifiable(_queue);
   }
 
-  /// Emits whenever the effective shuffle order changes so [PlayerNotifier]
-  /// can update its queue state reactively.
   Stream<List<int>?> get shuffleIndicesStream => _player.shuffleIndicesStream;
 
   Stream<Duration> get positionStream => _player.positionStream;
@@ -383,21 +625,29 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
 
   Stream<Duration?> get durationStream => _player.durationStream;
 
-  /// Stream of audio errors (file not found, codec failures, etc.)
   Stream<AudioException> get audioErrors => _errorController.stream;
-}
 
-// ── Extension ─────────────────────────────────────────────────────────────────
+  Future<void> dispose() async {
+    for (final sub in _subscriptions) {
+      await sub.cancel();
+    }
+    await _errorController.close();
+    await _bitrateSubject.close();
+    await _player.dispose();
+  }
+}
 
 extension SongToMediaItem on Song {
   MediaItem toMediaItem() => MediaItem(
-        id: filePath,
-        title: title,
-        artist: artist,
-        album: album,
-        duration: Duration(milliseconds: durationMs),
-        artUri: albumArtPath != null
-            ? (albumArtPath!.startsWith('http') ? Uri.parse(albumArtPath!) : Uri.file(albumArtPath!))
-            : null,
-      );
+    id: filePath,
+    title: title,
+    artist: artist,
+    album: album,
+    duration: Duration(milliseconds: durationMs),
+    artUri: albumArtPath != null && albumArtPath!.isNotEmpty
+        ? (albumArtPath!.startsWith('http')
+            ? Uri.parse(albumArtPath!)
+            : Uri.file(albumArtPath!))
+        : null,
+  );
 }

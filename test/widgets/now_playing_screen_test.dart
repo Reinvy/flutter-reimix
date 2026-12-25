@@ -22,9 +22,13 @@ Widget _wrapNowPlaying(ProviderContainer container) {
 ProviderContainer _makeContainer(MockReimixAudioHandler handler, {bool isPlaying = true}) {
   final playbackSubject = BehaviorSubject<PlaybackState>.seeded(PlaybackState(playing: isPlaying));
   when(() => handler.positionStream).thenAnswer((_) => const Stream.empty());
+  when(() => handler.durationStream).thenAnswer((_) => const Stream.empty());
+  when(() => handler.bitrateStream).thenAnswer((_) => const Stream.empty());
   when(() => handler.playingStream).thenAnswer((_) => const Stream.empty());
   when(() => handler.playbackState).thenAnswer((_) => playbackSubject);
   when(() => handler.mediaItem).thenAnswer((_) => BehaviorSubject<MediaItem?>.seeded(null));
+  when(() => handler.currentBitrate).thenReturn(null);
+  when(() => handler.currentIndex).thenReturn(0);
 
   return ProviderContainer(overrides: [audioHandlerProvider.overrideWithValue(handler)]);
 }
@@ -63,6 +67,8 @@ void main() {
           any(),
           queue: any(named: 'queue'),
           queueIndex: any(named: 'queueIndex'),
+          initialPosition: any(named: 'initialPosition'),
+          autoPlay: any(named: 'autoPlay'),
         ),
       ).thenAnswer((_) async {});
       when(() => mockHandler.currentSong).thenReturn(song1);
@@ -108,6 +114,8 @@ void main() {
           any(),
           queue: any(named: 'queue'),
           queueIndex: any(named: 'queueIndex'),
+          initialPosition: any(named: 'initialPosition'),
+          autoPlay: any(named: 'autoPlay'),
         ),
       ).thenAnswer((_) async {});
       await container.read(playerProvider.notifier).play(songWithDuration);

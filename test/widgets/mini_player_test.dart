@@ -34,11 +34,16 @@ void main() {
   setUpAll(() {
     registerFallbackValue(song1);
     registerFallbackValue(<Song>[]);
+    registerFallbackValue(Duration.zero);
   });
 
   setUp(() {
     mockHandler = MockReimixAudioHandler();
     when(() => mockHandler.mediaItem).thenAnswer((_) => BehaviorSubject<MediaItem?>.seeded(null));
+    when(() => mockHandler.durationStream).thenAnswer((_) => const Stream.empty());
+    when(() => mockHandler.bitrateStream).thenAnswer((_) => const Stream.empty());
+    when(() => mockHandler.currentBitrate).thenReturn(null);
+    when(() => mockHandler.currentIndex).thenReturn(0);
   });
 
   group('MiniPlayer – when no song is playing', () {
@@ -81,6 +86,8 @@ void main() {
           any(),
           queue: any(named: 'queue'),
           queueIndex: any(named: 'queueIndex'),
+          initialPosition: any(named: 'initialPosition'),
+          autoPlay: any(named: 'autoPlay'),
         ),
       ).thenAnswer((_) async {});
 

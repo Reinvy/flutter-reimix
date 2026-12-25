@@ -17,9 +17,13 @@ ProviderContainer _makeContainer(MockReimixAudioHandler mock) {
   final playbackSubject = BehaviorSubject<PlaybackState>.seeded(PlaybackState());
 
   when(() => mock.positionStream).thenAnswer((_) => const Stream.empty());
+  when(() => mock.durationStream).thenAnswer((_) => const Stream.empty());
+  when(() => mock.bitrateStream).thenAnswer((_) => const Stream.empty());
   when(() => mock.playingStream).thenAnswer((_) => const Stream.empty());
   when(() => mock.playbackState).thenAnswer((_) => playbackSubject);
   when(() => mock.mediaItem).thenAnswer((_) => BehaviorSubject<MediaItem?>.seeded(null));
+  when(() => mock.currentBitrate).thenReturn(null);
+  when(() => mock.currentIndex).thenReturn(0);
 
   return ProviderContainer(overrides: [audioHandlerProvider.overrideWithValue(mock)]);
 }
@@ -31,6 +35,7 @@ void main() {
   setUpAll(() {
     registerFallbackValue(song1);
     registerFallbackValue(<Song>[]);
+    registerFallbackValue(Duration.zero);
     registerFallbackValue(AudioServiceShuffleMode.none);
   });
 
@@ -65,6 +70,8 @@ void main() {
           any(),
           queue: any(named: 'queue'),
           queueIndex: any(named: 'queueIndex'),
+          initialPosition: any(named: 'initialPosition'),
+          autoPlay: any(named: 'autoPlay'),
         ),
       ).thenAnswer((_) async {});
       when(() => mockHandler.currentSong).thenReturn(song1);
@@ -116,6 +123,8 @@ void main() {
           any(),
           queue: any(named: 'queue'),
           queueIndex: any(named: 'queueIndex'),
+          initialPosition: any(named: 'initialPosition'),
+          autoPlay: any(named: 'autoPlay'),
         ),
       ).thenAnswer((_) async {});
     });
