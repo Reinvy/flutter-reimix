@@ -119,14 +119,14 @@ class _MiniArt extends StatelessWidget {
         return CachedNetworkImage(
           imageUrl: artPath!,
           fit: BoxFit.cover,
-          placeholder: (_, __) => _placeholder(),
-          errorWidget: (_, __, ___) => _placeholder(),
+          placeholder: (_, _) => _placeholder(),
+          errorWidget: (_, _, _) => _placeholder(),
         );
       }
       return Image.file(
         File(artPath!),
         fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => _placeholder(),
+        errorBuilder: (_, _, _) => _placeholder(),
       );
     }
     return _placeholder();

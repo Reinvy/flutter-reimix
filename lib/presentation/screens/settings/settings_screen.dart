@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../../widgets/reimix_dialog.dart';
 import '../../providers/error_log_provider.dart';
@@ -294,7 +293,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             padding: EdgeInsets.zero,
             child: _SettingsTile(
               icon: FontAwesomeIcons.music,
-              iconBgColor: accentColor.withOpacity(0.12),
+              iconBgColor: accentColor.withValues(alpha: 0.12),
               iconColor: accentColor,
               title: AppStrings.audioFocusBehavior,
               subtitle: 'Pause music when other apps take focus',
@@ -376,7 +375,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                     Text(
-                      '${_maxCacheSizeMb} MB',
+                      '$_maxCacheSizeMb MB',
                       style: AppTextStyles.titleMedium(color: accentColor).copyWith(
                         fontWeight: FontWeight.bold,
                       ),
@@ -435,7 +434,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       icon: const FaIcon(FontAwesomeIcons.trashCan, size: 12),
                       label: const Text('Clear Cache'),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.redAccent.withOpacity(0.12),
+                        backgroundColor: Colors.redAccent.withValues(alpha: 0.12),
                         foregroundColor: Colors.redAccent,
                         elevation: 0,
                         shape: RoundedRectangleBorder(
@@ -558,7 +557,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               children: [
                 _SettingsTile(
                   icon: FontAwesomeIcons.circleInfo,
-                  iconBgColor: accentColor.withOpacity(0.12),
+                  iconBgColor: accentColor.withValues(alpha: 0.12),
                   iconColor: accentColor,
                   title: AppStrings.appName,
                   subtitle: 'Version $_version (build $_build)',
@@ -566,7 +565,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const Divider(height: 1),
                 _SettingsTile(
                   icon: FontAwesomeIcons.bug,
-                  iconBgColor: accentColor.withOpacity(0.12),
+                  iconBgColor: accentColor.withValues(alpha: 0.12),
                   iconColor: accentColor,
                   title: AppStrings.errorLog,
                   subtitle: 'View recent playback errors',
@@ -603,7 +602,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           children: [
             Text(
               'Enter a directory path to exclude from library scanning (e.g. /WhatsApp Audio/):',
-              style: TextStyle(color: textColor.withOpacity(0.7), fontSize: 13, height: 1.4),
+              style: TextStyle(color: textColor.withValues(alpha: 0.7), fontSize: 13, height: 1.4),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -611,9 +610,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               style: TextStyle(color: textColor),
               decoration: InputDecoration(
                 hintText: '/Ringtones',
-                hintStyle: TextStyle(color: textColor.withOpacity(0.4)),
+                hintStyle: TextStyle(color: textColor.withValues(alpha: 0.4)),
                 enabledBorder: UnderlineInputBorder(
-                  borderSide: BorderSide(color: textColor.withOpacity(0.2)),
+                  borderSide: BorderSide(color: textColor.withValues(alpha: 0.2)),
                 ),
                 focusedBorder: UnderlineInputBorder(
                   borderSide: BorderSide(color: accentColor),
@@ -702,7 +701,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           width: 60,
                           height: 60,
                           decoration: BoxDecoration(
-                            color: accentColor.withOpacity(0.1),
+                            color: accentColor.withValues(alpha: 0.1),
                             shape: BoxShape.circle,
                           ),
                           child: Center(
@@ -781,7 +780,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                             width: double.infinity,
                                             padding: const EdgeInsets.all(8),
                                             decoration: BoxDecoration(
-                                              color: isDark ? Colors.black26 : Colors.black12.withOpacity(0.05),
+                                              color: isDark ? Colors.black26 : Colors.black12.withValues(alpha: 0.05),
                                               borderRadius: BorderRadius.circular(8),
                                             ),
                                             child: Text(
@@ -897,7 +896,7 @@ class _ThemeSelectionCard extends StatelessWidget {
             boxShadow: isSelected
                 ? [
                     BoxShadow(
-                      color: accentColor.withOpacity(0.25),
+                      color: accentColor.withValues(alpha: 0.25),
                       blurRadius: 8,
                       offset: const Offset(0, 4),
                     )
@@ -908,8 +907,8 @@ class _ThemeSelectionCard extends StatelessWidget {
             borderRadius: BorderRadius.circular(14),
             child: Material(
               color: isSelected
-                  ? accentColor.withOpacity(0.08)
-                  : (isDark ? Colors.white.withOpacity(0.02) : Colors.black.withOpacity(0.01)),
+                  ? accentColor.withValues(alpha: 0.08)
+                  : (isDark ? Colors.white.withValues(alpha: 0.02) : Colors.black.withValues(alpha: 0.01)),
               child: InkWell(
                 onTap: onTap,
                 child: Padding(
@@ -972,7 +971,7 @@ class _MoodCapsuleButton extends StatelessWidget {
           boxShadow: isSelected
               ? [
                   BoxShadow(
-                    color: moodAccent.withOpacity(0.35),
+                    color: moodAccent.withValues(alpha: 0.35),
                     blurRadius: 10,
                     offset: const Offset(0, 4),
                   )
@@ -990,10 +989,10 @@ class _MoodCapsuleButton extends StatelessWidget {
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     colors: isSelected
-                        ? [moodAccent, moodAccent.withOpacity(0.75)]
+                        ? [moodAccent, moodAccent.withValues(alpha: 0.75)]
                         : [
-                            isDark ? Colors.white.withOpacity(0.04) : Colors.black.withOpacity(0.02),
-                            isDark ? Colors.white.withOpacity(0.02) : Colors.black.withOpacity(0.01),
+                            isDark ? Colors.white.withValues(alpha: 0.04) : Colors.black.withValues(alpha: 0.02),
+                            isDark ? Colors.white.withValues(alpha: 0.02) : Colors.black.withValues(alpha: 0.01),
                           ],
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
@@ -1002,7 +1001,7 @@ class _MoodCapsuleButton extends StatelessWidget {
                   border: Border.all(
                     color: isSelected
                         ? moodAccent
-                        : (isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.08)),
+                        : (isDark ? Colors.white.withValues(alpha: 0.08) : Colors.black.withValues(alpha: 0.08)),
                     width: 1.0,
                   ),
                 ),
@@ -1124,8 +1123,8 @@ class _QualitySelectionChip extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 10),
           decoration: BoxDecoration(
             color: isSelected
-                ? accentColor.withOpacity(0.15)
-                : (isDark ? Colors.white.withOpacity(0.04) : Colors.black.withOpacity(0.04)),
+                ? accentColor.withValues(alpha: 0.15)
+                : (isDark ? Colors.white.withValues(alpha: 0.04) : Colors.black.withValues(alpha: 0.04)),
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
               color: isSelected ? accentColor : Colors.transparent,
@@ -1136,7 +1135,7 @@ class _QualitySelectionChip extends StatelessWidget {
             child: Text(
               label,
               style: AppTextStyles.labelMedium(
-                color: isSelected ? accentColor : textColor.withOpacity(0.7),
+                color: isSelected ? accentColor : textColor.withValues(alpha: 0.7),
               ).copyWith(
                 fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
               ),

@@ -121,7 +121,7 @@ class _LibraryDetailScreenState extends ConsumerState<LibraryDetailScreen> {
                         end: Alignment.bottomCenter,
                         colors: [
                           Colors.transparent,
-                          bgColor.withOpacity(0.8),
+                          bgColor.withValues(alpha: 0.8),
                           bgColor,
                         ],
                         stops: const [0.6, 0.9, 1.0],
@@ -150,7 +150,7 @@ class _LibraryDetailScreenState extends ConsumerState<LibraryDetailScreen> {
                                 fontWeight: FontWeight.w800,
                                 shadows: [
                                   Shadow(
-                                    color: Colors.black.withOpacity(0.3),
+                                    color: Colors.black.withValues(alpha: 0.3),
                                     offset: const Offset(0, 2),
                                     blurRadius: 4,
                                   ),
@@ -314,7 +314,7 @@ class _LibraryDetailScreenState extends ConsumerState<LibraryDetailScreen> {
             ),
           ),
           Container(
-            color: Colors.black.withOpacity(isDark ? 0.65 : 0.45),
+            color: Colors.black.withValues(alpha: isDark ? 0.65 : 0.45),
           ),
         ],
       );
@@ -330,7 +330,7 @@ class _LibraryDetailScreenState extends ConsumerState<LibraryDetailScreen> {
           end: Alignment.bottomRight,
           colors: [
             moodBg,
-            moodAccent.withOpacity(0.5),
+            moodAccent.withValues(alpha: 0.5),
           ],
         ),
       ),
@@ -363,8 +363,8 @@ class _LibraryDetailScreenState extends ConsumerState<LibraryDetailScreen> {
         decoration: BoxDecoration(
           gradient: LinearGradient(
             colors: [
-              moodColors.accent.withOpacity(0.8),
-              moodColors.accent.withOpacity(0.4),
+              moodColors.accent.withValues(alpha: 0.8),
+              moodColors.accent.withValues(alpha: 0.4),
             ],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
@@ -384,7 +384,7 @@ class _LibraryDetailScreenState extends ConsumerState<LibraryDetailScreen> {
         borderRadius: isArtist ? null : BorderRadius.circular(24),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.35),
+            color: Colors.black.withValues(alpha: 0.35),
             blurRadius: 15,
             offset: const Offset(0, 8),
           ),
@@ -426,7 +426,7 @@ class _StickyHeaderDelegate extends SliverPersistentHeaderDelegate {
         ),
         child: Container(
           height: height,
-          color: isPinned ? backgroundColor.withOpacity(0.85) : Colors.transparent,
+          color: isPinned ? backgroundColor.withValues(alpha: 0.85) : Colors.transparent,
           alignment: Alignment.center,
           child: child,
         ),

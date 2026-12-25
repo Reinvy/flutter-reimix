@@ -35,7 +35,9 @@ class LibraryNotifier extends AsyncNotifier<List<Song>> {
   Future<List<Song>> build() async {
     final repo = ref.read(songRepositoryProvider);
     final subscription = repo.watchAllSongs().listen((songs) {
-      state = AsyncValue.data(songs);
+      if (ref.mounted) {
+        state = AsyncValue.data(songs);
+      }
     });
     ref.onDispose(subscription.cancel);
     return repo.getAllSongs();
@@ -43,18 +45,29 @@ class LibraryNotifier extends AsyncNotifier<List<Song>> {
 
   Future<void> scan() async {
     state = const AsyncLoading();
-    state = await AsyncValue.guard(() => ref.read(songRepositoryProvider).scanAndSave());
-    if (state is AsyncData) {
-      ref.read(scanCompleteCountProvider.notifier).state++;
+    final result = await AsyncValue.guard(() => ref.read(songRepositoryProvider).scanAndSave());
+    if (!ref.mounted) return;
+    state = result;
+    if (result is AsyncData) {
+      ref.read(scanCompleteCountProvider.notifier).increment();
     }
   }
 }
 
 final libraryProvider = AsyncNotifierProvider<LibraryNotifier, List<Song>>(LibraryNotifier.new);
 
+class ScanCompleteCountNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void increment() => state++;
+}
+
 /// Incremented each time a library scan completes successfully.
 /// Listen to this in UI widgets to show a "scan complete" notification.
-final scanCompleteCountProvider = StateProvider<int>((_) => 0);
+final scanCompleteCountProvider = NotifierProvider<ScanCompleteCountNotifier, int>(
+  ScanCompleteCountNotifier.new,
+);
 
 // ── Derived providers ─────────────────────────────────────────────────────────
 

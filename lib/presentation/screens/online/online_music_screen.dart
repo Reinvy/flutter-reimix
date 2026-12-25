@@ -59,13 +59,13 @@ class _OnlineMusicScreenState extends ConsumerState<OnlineMusicScreen> {
     final textColor = isDark ? AppColorsDark.onBackground : AppColorsLight.onBackground;
     final subtextColor = isDark ? AppColorsDark.subtext : AppColorsLight.subtext;
     final searchAsync = ref.watch(youtubeSearchProvider);
-    final recents = ref.watch(onlineRecentsProvider).valueOrNull ?? [];
+    final recents = ref.watch(onlineRecentsProvider).value ?? [];
     final activeMood = ref.watch(moodProvider);
     final moodColors = MoodTheme.of(activeMood);
     final query = _ctrl.text.trim();
 
     final suggestionsAsync = ref.watch(onlineSuggestProvider);
-    final ytSuggestions = suggestionsAsync.valueOrNull ?? [];
+    final ytSuggestions = suggestionsAsync.value ?? [];
     final trendingAsync = ref.watch(youtubeTrendingProvider);
 
     final filteredRecents = recents
@@ -295,7 +295,7 @@ class _OnlineMusicScreenState extends ConsumerState<OnlineMusicScreen> {
               padding: const EdgeInsets.only(top: 48.0),
               child: Column(
                 children: [
-                  FaIcon(FontAwesomeIcons.earthAmericas, size: 48, color: subtextColor.withOpacity(0.3)),
+                  FaIcon(FontAwesomeIcons.earthAmericas, size: 48, color: subtextColor.withValues(alpha: 0.3)),
                   const SizedBox(height: AppDimensions.sp12),
                   Text(
                     'Search YouTube to stream and download tracks',
@@ -341,7 +341,7 @@ class _OnlineMusicScreenState extends ConsumerState<OnlineMusicScreen> {
                   child: FaIcon(
                     icon,
                     size: 44,
-                    color: Colors.white.withOpacity(0.25),
+                    color: Colors.white.withValues(alpha: 0.25),
                   ),
                 ),
                 Padding(
@@ -422,13 +422,13 @@ class _OnlineMusicScreenState extends ConsumerState<OnlineMusicScreen> {
               child: CachedNetworkImage(
                 imageUrl: s.albumArtPath!,
                 fit: BoxFit.cover,
-                placeholder: (_, __) => Container(
+                placeholder: (_, _) => Container(
                   color: const Color(0x3D000000),
                   child: const Center(
                     child: CircularProgressIndicator(strokeWidth: 2),
                   ),
                 ),
-                errorWidget: (_, __, ___) => Container(
+                errorWidget: (_, _, _) => Container(
                   color: AppColorsLight.primary,
                   child: const Center(
                     child: FaIcon(FontAwesomeIcons.music, color: AppColorsLight.accent, size: 16),
@@ -493,7 +493,7 @@ class _OnlineMusicScreenState extends ConsumerState<OnlineMusicScreen> {
                 )
               : IconButton(
                   icon: const FaIcon(FontAwesomeIcons.circleDown, size: 18),
-                  color: moodAccent.withOpacity(0.85),
+                  color: moodAccent.withValues(alpha: 0.85),
                   onPressed: () async {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
@@ -528,7 +528,7 @@ class _OnlineMusicScreenState extends ConsumerState<OnlineMusicScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          FaIcon(FontAwesomeIcons.faceFrown, size: 64, color: subtext.withOpacity(0.3)),
+          FaIcon(FontAwesomeIcons.faceFrown, size: 64, color: subtext.withValues(alpha: 0.3)),
           const SizedBox(height: AppDimensions.sp12),
           Text(
             'No results for "$query" on YouTube',
@@ -566,7 +566,7 @@ class _OnlineMusicScreenState extends ConsumerState<OnlineMusicScreen> {
           leading: FaIcon(
             isRecent ? FontAwesomeIcons.clockRotateLeft : FontAwesomeIcons.magnifyingGlass,
             size: 14,
-            color: isRecent ? moodAccent : subtextColor.withOpacity(0.7),
+            color: isRecent ? moodAccent : subtextColor.withValues(alpha: 0.7),
           ),
           title: Text(
             suggestion,
@@ -605,10 +605,10 @@ class _OnlineMusicScreenState extends ConsumerState<OnlineMusicScreen> {
         duration: const Duration(milliseconds: 200),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
         decoration: BoxDecoration(
-          color: isSelected ? moodAccent.withOpacity(0.15) : Colors.transparent,
+          color: isSelected ? moodAccent.withValues(alpha: 0.15) : Colors.transparent,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: isSelected ? moodAccent : Colors.grey.withOpacity(0.3),
+            color: isSelected ? moodAccent : Colors.grey.withValues(alpha: 0.3),
             width: 1.5,
           ),
         ),
@@ -688,8 +688,8 @@ class _OnlineMusicScreenState extends ConsumerState<OnlineMusicScreen> {
                     width: 130,
                     height: 110,
                     fit: BoxFit.cover,
-                    placeholder: (_, __) => Container(color: Colors.black12),
-                    errorWidget: (_, __, ___) => Container(
+                    placeholder: (_, _) => Container(color: Colors.black12),
+                    errorWidget: (_, _, _) => Container(
                       color: AppColorsLight.primary,
                       child: const Center(
                         child: FaIcon(FontAwesomeIcons.music, color: AppColorsLight.accent),
@@ -765,8 +765,8 @@ class _OnlineMusicScreenState extends ConsumerState<OnlineMusicScreen> {
                   child: CachedNetworkImage(
                     imageUrl: p.thumbnailUrl,
                     fit: BoxFit.cover,
-                    placeholder: (_, __) => Container(color: Colors.black12),
-                    errorWidget: (_, __, ___) => Container(
+                    placeholder: (_, _) => Container(color: Colors.black12),
+                    errorWidget: (_, _, _) => Container(
                       color: AppColorsLight.primary,
                       child: const Center(
                         child: FaIcon(FontAwesomeIcons.list, color: AppColorsLight.accent, size: 16),
@@ -806,7 +806,7 @@ class _OnlineMusicScreenState extends ConsumerState<OnlineMusicScreen> {
       PageRouteBuilder<void>(
         opaque: false,
         barrierDismissible: true,
-        barrierColor: Colors.black.withOpacity(0.4),
+        barrierColor: Colors.black.withValues(alpha: 0.4),
         pageBuilder: (context, animation, secondaryAnimation) => BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
           child: _OnlinePlaylistDetailPage(
@@ -853,7 +853,7 @@ class _OnlinePlaylistDetailPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final borderCol = isDark ? Colors.white.withOpacity(0.1) : Colors.black.withOpacity(0.05);
+    final borderCol = isDark ? Colors.white.withValues(alpha: 0.1) : Colors.black.withValues(alpha: 0.05);
 
     return Dismissible(
       key: const ValueKey('online_playlist_detail_page'),
@@ -874,7 +874,7 @@ class _OnlinePlaylistDetailPage extends StatelessWidget {
             Container(
               height: MediaQuery.of(context).size.height * 0.85,
               decoration: BoxDecoration(
-                color: surfaceColor.withOpacity(0.9),
+                color: surfaceColor.withValues(alpha: 0.9),
                 borderRadius: const BorderRadius.vertical(
                   top: Radius.circular(AppDimensions.radiusBottomSheet),
                 ),
@@ -914,7 +914,7 @@ class _OnlinePlaylistDetailPage extends StatelessWidget {
                                       width: 50,
                                       height: 50,
                                       fit: BoxFit.cover,
-                                      errorWidget: (_, __, ___) => const Icon(Icons.music_note),
+                                      errorWidget: (_, _, _) => const Icon(Icons.music_note),
                                     ),
                                   ),
                                   const SizedBox(width: 12),
@@ -953,7 +953,7 @@ class _OnlinePlaylistDetailPage extends StatelessWidget {
                         child: SizedBox(
                           width: double.infinity,
                           child: ElevatedButton.icon(
-                            onPressed: videosAsync.valueOrNull == null
+                            onPressed: videosAsync.value == null
                                 ? null
                                 : () {
                                     final songs = videosAsync.value!;
@@ -1003,7 +1003,7 @@ class _OnlinePlaylistDetailPage extends StatelessWidget {
                                       width: 40,
                                       height: 40,
                                       fit: BoxFit.cover,
-                                      errorWidget: (_, __, ___) => const Icon(Icons.music_note),
+                                      errorWidget: (_, _, _) => const Icon(Icons.music_note),
                                     ),
                                   ),
                                   title: Text(

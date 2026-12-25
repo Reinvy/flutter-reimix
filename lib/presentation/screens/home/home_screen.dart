@@ -200,7 +200,7 @@ class _MoodChips extends ConsumerWidget {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
         itemCount: _moods.length,
-        separatorBuilder: (_, __) => const SizedBox(width: AppDimensions.sp12),
+        separatorBuilder: (_, _) => const SizedBox(width: AppDimensions.sp12),
         itemBuilder: (context, i) {
           final (moodType, label, icon, subtitle) = _moods[i];
           final isSelected = selected == moodType;
@@ -369,7 +369,7 @@ class _RecentlyPlayedRow extends ConsumerWidget {
 
     return asyncSongs.when(
       loading: () => const _HorizontalSongSkeleton(),
-      error: (_, __) => const SizedBox.shrink(),
+      error: (_, _) => const SizedBox.shrink(),
       data: (songs) {
         if (songs.isEmpty) {
           return Padding(
@@ -392,7 +392,7 @@ class _FavoritesRow extends ConsumerWidget {
 
     return asyncSongs.when(
       loading: () => const _HorizontalSongSkeleton(),
-      error: (_, __) => const SizedBox.shrink(),
+      error: (_, _) => const SizedBox.shrink(),
       data: (songs) {
         if (songs.isEmpty) {
           return Padding(
@@ -421,7 +421,7 @@ class _HorizontalSongList extends ConsumerWidget {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
         itemCount: songs.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 4),
+        separatorBuilder: (_, _) => const SizedBox(width: 4),
         itemBuilder: (context, i) {
           final song = songs[i];
           return SizedBox(
@@ -450,8 +450,8 @@ class _HorizontalSongSkeleton extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
         itemCount: 3,
-        separatorBuilder: (_, __) => const SizedBox(width: 4),
-        itemBuilder: (_, __) => Container(
+        separatorBuilder: (_, _) => const SizedBox(width: 4),
+        itemBuilder: (_, _) => Container(
           width: 280,
           height: 64,
           decoration: BoxDecoration(
@@ -474,9 +474,9 @@ class _PlaylistsRow extends ConsumerWidget {
     final libraryAsync = ref.watch(libraryProvider);
     final accentColor = Theme.of(context).colorScheme.tertiary;
 
-    final recentlyPlayedCount = recentlyPlayedAsync.valueOrNull?.length ?? 0;
-    final favoritesCount = favoritesAsync.valueOrNull?.length ?? 0;
-    final mostPlayedCount = libraryAsync.valueOrNull?.where((x) => x.playCount > 5).length ?? 0;
+    final recentlyPlayedCount = recentlyPlayedAsync.value?.length ?? 0;
+    final favoritesCount = favoritesAsync.value?.length ?? 0;
+    final mostPlayedCount = libraryAsync.value?.where((x) => x.playCount > 5).length ?? 0;
 
     final playlists = [
       (
@@ -517,7 +517,7 @@ class _PlaylistsRow extends ConsumerWidget {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
         itemCount: playlists.length + 1,
-        separatorBuilder: (_, __) => const SizedBox(width: AppDimensions.sp12),
+        separatorBuilder: (_, _) => const SizedBox(width: AppDimensions.sp12),
         itemBuilder: (context, i) {
           if (i == 0) {
             // New playlist card
@@ -668,7 +668,7 @@ class _SpotlightCard extends ConsumerWidget {
                           width: 80,
                           height: 80,
                           fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => _artPlaceholder(),
+                          errorBuilder: (_, _, _) => _artPlaceholder(),
                         )
                       : _artPlaceholder(),
                 ),

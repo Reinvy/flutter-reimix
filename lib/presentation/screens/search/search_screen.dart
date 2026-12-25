@@ -300,7 +300,7 @@ class _AlbumResultTile extends StatelessWidget {
                 width: 44,
                 height: 44,
                 fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => _albumPlaceholder(),
+                errorBuilder: (_, _, _) => _albumPlaceholder(),
               )
             : _albumPlaceholder(),
       ),

@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -169,8 +168,8 @@ class _AlbumArtThumbnail extends StatelessWidget {
           width: size,
           height: size,
           fit: BoxFit.cover,
-          placeholder: (_, __) => _placeholder(),
-          errorWidget: (_, __, ___) => _placeholder(),
+          placeholder: (_, _) => _placeholder(),
+          errorWidget: (_, _, _) => _placeholder(),
         );
       }
       return Image.file(
@@ -178,7 +177,7 @@ class _AlbumArtThumbnail extends StatelessWidget {
         width: size,
         height: size,
         fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => _placeholder(),
+        errorBuilder: (_, _, _) => _placeholder(),
       );
     }
     return _placeholder();
@@ -241,23 +240,6 @@ class _SongContextMenu extends StatelessWidget {
           onTap: () => Navigator.pop(context),
         ),
       ],
-    );
-  }
-}
-
-class _ContextMenuItem extends StatelessWidget {
-  final FaIconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  const _ContextMenuItem({required this.icon, required this.label, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      leading: FaIcon(icon, color: AppColorsLight.accent, size: 18),
-      title: Text(label, style: AppTextStyles.titleMedium()),
-      onTap: onTap,
     );
   }
 }

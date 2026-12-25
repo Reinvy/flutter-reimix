@@ -1,19 +1,19 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../core/theme/mood_theme.dart';
 import '../../main.dart' show objectBox;
-
-// ── Notifier ──────────────────────────────────────────────────────────────────
 
 /// Controls the currently selected mood.
 ///
 /// Persists the active mood to ObjectBox [AppSettings] so it survives restarts.
-class MoodNotifier extends StateNotifier<MoodType> {
-  MoodNotifier() : super(_loadInitial());
+class MoodNotifier extends Notifier<MoodType> {
+  final MoodType? _initialOverride;
 
-  /// Named constructor used in tests to bypass ObjectBox initialisation.
-  MoodNotifier.withInitialState(super.initial);
+  MoodNotifier([this._initialOverride]);
 
-  static MoodType _loadInitial() {
+  @override
+  MoodType build() {
+    if (_initialOverride != null) return _initialOverride;
     final settings = objectBox.getSettings();
     return _fromString(settings.activeMood);
   }
@@ -35,4 +35,4 @@ class MoodNotifier extends StateNotifier<MoodType> {
   }
 }
 
-final moodProvider = StateNotifierProvider<MoodNotifier, MoodType>((ref) => MoodNotifier());
+final moodProvider = NotifierProvider<MoodNotifier, MoodType>(MoodNotifier.new);

@@ -82,30 +82,36 @@ class PlayerState {
 // ── Notifier ──────────────────────────────────────────────────────────────────
 
 /// Bridges [ReimixAudioHandler] streams with Riverpod state.
-class PlayerNotifier extends StateNotifier<PlayerState> {
-  final ReimixAudioHandler _handler;
-  final Ref _ref;
-  late final StreamSubscription<Duration> _positionSub;
-  late final StreamSubscription<bool> _playingSub;
-  late final StreamSubscription<PlaybackState> _playbackSub;
-  late final StreamSubscription<MediaItem?> _mediaItemSub;
-  late final StreamSubscription<List<int>?> _shuffleSub;
+class PlayerNotifier extends Notifier<PlayerState> {
+  late ReimixAudioHandler _handler;
+  StreamSubscription<Duration>? _positionSub;
+  StreamSubscription<bool>? _playingSub;
+  StreamSubscription<PlaybackState>? _playbackSub;
+  StreamSubscription<MediaItem?>? _mediaItemSub;
+  StreamSubscription<List<int>?>? _shuffleSub;
   Timer? _sleepTimer;
   double? _originalVolume;
 
   /// Guards against recording the same song multiple times per queue session.
   final _recordedSongs = <int>{};
 
-  PlayerNotifier(this._handler, this._ref) : super(const PlayerState()) {
+  @override
+  PlayerState build() {
+    _handler = ref.read(audioHandlerProvider);
+
     _positionSub = _handler.positionStream.listen((pos) {
+      if (!ref.mounted) return;
       state = state.copyWith(position: pos);
       _checkListenThreshold(pos);
     });
 
     _playingSub = _handler.playingStream.listen((playing) {
+      if (!ref.mounted) return;
       state = state.copyWith(isPlaying: playing);
     });
+
     _playbackSub = _handler.playbackState.listen((pb) {
+      if (!ref.mounted) return;
       final loading =
           pb.processingState == AudioProcessingState.loading ||
           pb.processingState == AudioProcessingState.buffering;
@@ -119,6 +125,7 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
     });
 
     _mediaItemSub = _handler.mediaItem.listen((item) {
+      if (!ref.mounted) return;
       List<Song>? handlerQueue;
       try {
         final dynamic q = _handler.currentQueue;
@@ -136,16 +143,29 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
         currentBitrate: _handler.currentBitrate,
       );
 
-      // End of song sleep timer trigger
-      if (state.sleepAtEndOfSong && prevSong != null && nextSong != null && prevSong.id != nextSong.id) {
+      if (state.sleepAtEndOfSong &&
+          prevSong != null &&
+          nextSong != null &&
+          prevSong.id != nextSong.id) {
         _sleepTimerExpired();
       }
     });
 
-    // Sync queue whenever shuffle order changes
     _shuffleSub = _handler.shuffleIndicesStream.listen((_) {
+      if (!ref.mounted) return;
       state = state.copyWith(queue: _handler.currentQueue);
     });
+
+    ref.onDispose(() {
+      _positionSub?.cancel();
+      _playingSub?.cancel();
+      _playbackSub?.cancel();
+      _mediaItemSub?.cancel();
+      _shuffleSub?.cancel();
+      _sleepTimer?.cancel();
+    });
+
+    return const PlayerState();
   }
 
   void _checkListenThreshold(Duration position) {
@@ -155,29 +175,16 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
     final pct = position.inMilliseconds / song.durationMs;
     if (pct >= 0.8) {
       _recordedSongs.add(song.id);
-      // Use the injected stats repository via Ref instead of direct instantiation
-      _ref.read(statsRepositoryProvider).recordListen(
+      ref.read(statsRepositoryProvider).recordListen(
         songId: song.id,
         durationMs: (song.durationMs * 0.8).round(),
       );
     }
   }
 
-  @override
-  void dispose() {
-    _positionSub.cancel();
-    _playingSub.cancel();
-    _playbackSub.cancel();
-    _mediaItemSub.cancel();
-    _shuffleSub.cancel();
-    _sleepTimer?.cancel();
-    super.dispose();
-  }
-
   // ── Playback controls ───────────────────────────────────────────────────────
 
   Future<void> play(Song song, {List<Song>? queue, int index = 0}) async {
-    // Clear guard when starting a new queue
     _recordedSongs.clear();
     final effectiveQueue = queue ?? [song];
     state = state.copyWith(currentSong: song, queue: effectiveQueue, isLoading: true);
@@ -190,6 +197,7 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
 
   Future<void> stop() async {
     await _handler.stop();
+    if (!ref.mounted) return;
     state = const PlayerState();
   }
 
@@ -197,11 +205,13 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
 
   Future<void> skipToNext() async {
     await _handler.skipToNext();
+    if (!ref.mounted) return;
     state = state.copyWith(currentSong: _handler.currentSong);
   }
 
   Future<void> skipToPrevious() async {
     await _handler.skipToPrevious();
+    if (!ref.mounted) return;
     state = state.copyWith(currentSong: _handler.currentSong);
   }
 
@@ -212,6 +222,7 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
     await _handler.setShuffleMode(
       next == ShuffleMode.on ? AudioServiceShuffleMode.all : AudioServiceShuffleMode.none,
     );
+    if (!ref.mounted) return;
     state = state.copyWith(shuffleMode: next);
   }
 
@@ -228,6 +239,7 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
         RepeatMode.one: AudioServiceRepeatMode.one,
       }[next]!,
     );
+    if (!ref.mounted) return;
     state = state.copyWith(repeatMode: next);
   }
 
@@ -235,11 +247,13 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
 
   Future<void> setVolume(double volume) async {
     await _handler.setVolume(volume);
+    if (!ref.mounted) return;
     state = state.copyWith(volume: volume);
   }
 
   Future<void> setSpeed(double speed) async {
     await _handler.setSpeed(speed);
+    if (!ref.mounted) return;
     state = state.copyWith(speed: speed);
   }
 
@@ -247,6 +261,7 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
 
   Future<void> removeFromQueue(int index) async {
     await _handler.removeQueueItemAt(index);
+    if (!ref.mounted) return;
     state = state.copyWith(
       currentSong: _handler.currentSong,
       queue: _handler.currentQueue,
@@ -263,8 +278,10 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
       _originalVolume = null;
     }
     pause();
+    if (!ref.mounted) return;
     state = state.copyWith(sleepTimeLeft: Duration.zero);
     Future.delayed(const Duration(milliseconds: 100), () {
+      if (!ref.mounted) return;
       state = state.copyWith(clearSleepTimer: true);
     });
   }
@@ -284,6 +301,10 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
     _originalVolume = state.volume;
     state = state.copyWith(sleepTimeLeft: duration, sleepAtEndOfSong: false);
     _sleepTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!ref.mounted) {
+        timer.cancel();
+        return;
+      }
       final left = state.sleepTimeLeft;
       if (left == null || left.inSeconds <= 1) {
         _sleepTimerExpired();
@@ -312,12 +333,13 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
   // ── Favorite Toggle ────────────────────────────────────────────────────────
 
   Future<void> toggleFavorite(Song song) async {
-    final updated = await _ref.read(songRepositoryProvider).toggleFavorite(song.id);
+    final updated = await ref.read(songRepositoryProvider).toggleFavorite(song.id);
+    if (!ref.mounted) return;
     state = state.copyWith(
       currentSong: state.currentSong?.id == song.id ? updated : state.currentSong,
       queue: state.queue.map((s) => s.id == song.id ? updated : s).toList(),
     );
-    _ref.invalidate(libraryProvider);
+    ref.invalidate(libraryProvider);
   }
 }
 
@@ -325,12 +347,9 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
 
 final audioHandlerProvider = Provider<ReimixAudioHandler>((_) => audioHandler);
 
-final playerProvider = StateNotifierProvider<PlayerNotifier, PlayerState>((ref) {
-  return PlayerNotifier(ref.read(audioHandlerProvider), ref);
-});
+final playerProvider = NotifierProvider<PlayerNotifier, PlayerState>(PlayerNotifier.new);
 
 /// Stream of audio playback errors from [ReimixAudioHandler].
-/// Consumed by the shell to show snackbars and skip broken tracks.
 final audioErrorStreamProvider = StreamProvider<AudioException>((ref) {
   return ref.read(audioHandlerProvider).audioErrors;
 });

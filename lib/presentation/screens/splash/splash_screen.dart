@@ -2,11 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lottie/lottie.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_strings.dart';
 import '../../../core/router/app_router.dart';
+import '../../widgets/sakura_overlay.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -15,25 +16,34 @@ class SplashScreen extends StatefulWidget {
   State<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderStateMixin {
+class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMixin {
   late final AnimationController _fadeController;
   late final Animation<double> _fadeAnimation;
+  late final AnimationController _shimmerController;
+  late final Animation<double> _shimmerAnimation;
 
   @override
   void initState() {
     super.initState();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
 
-    _fadeController = AnimationController(vsync: this, duration: const Duration(milliseconds: 800));
-    _fadeAnimation = CurvedAnimation(parent: _fadeController, curve: Curves.easeIn);
+    _fadeController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 800),
+    );
+    _fadeAnimation = CurvedAnimation(parent: _fadeController, curve: Curves.easeOutCubic);
 
-    // Start logo fade-in after 500ms
-    Future.delayed(const Duration(milliseconds: 500), () {
+    _shimmerController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 3),
+    )..repeat(reverse: true);
+    _shimmerAnimation = CurvedAnimation(parent: _shimmerController, curve: Curves.easeInOut);
+
+    Future.delayed(const Duration(milliseconds: 350), () {
       if (mounted) _fadeController.forward();
     });
 
-    // Navigate after 2.5s
-    Future.delayed(const Duration(milliseconds: 2500), _navigate);
+    Future.delayed(const Duration(milliseconds: 2200), _navigate);
   }
 
   Future<void> _navigate() async {
@@ -48,149 +58,95 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
   void dispose() {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _fadeController.dispose();
+    _shimmerController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColorsLight.background,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          // Petal animation placeholder — Lottie will be wired up when asset is added
-          _PetalBackground(),
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final baseBg = isDark ? AppColorsDark.background : AppColorsLight.background;
+    final tintBg = isDark ? AppColorsDark.primary : AppColorsLight.primary;
+    final onBg = isDark ? AppColorsDark.onBackground : AppColorsLight.onBackground;
+    final subtext = isDark ? AppColorsDark.subtext : AppColorsLight.subtext;
 
-          // Logo + wordmark
-          Center(
-            child: FadeTransition(
-              opacity: _fadeAnimation,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // App icon placeholder (replaced with real asset in Step 6)
-                  Container(
-                    width: 88,
-                    height: 88,
-                    decoration: BoxDecoration(
-                      color: AppColorsLight.primary,
-                      borderRadius: BorderRadius.circular(24),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: AppColorsLight.shadow,
-                          blurRadius: 24,
-                          offset: Offset(0, 8),
+    return Scaffold(
+      backgroundColor: baseBg,
+      body: SakuraOverlay(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            AnimatedBuilder(
+              animation: _shimmerAnimation,
+              builder: (_, _) => Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      Color.lerp(baseBg, tintBg, _shimmerAnimation.value * 0.85)!,
+                      baseBg,
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Center(
+              child: FadeTransition(
+                opacity: _fadeAnimation,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 96,
+                      height: 96,
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFFFFA5BC), AppColorsLight.accent],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
                         ),
-                      ],
-                    ),
-                    child: const Center(
-                      child: FaIcon(
-                        FontAwesomeIcons.music,
-                        color: AppColorsLight.accent,
-                        size: 48,
+                        borderRadius: BorderRadius.circular(28),
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppColorsLight.accent.withValues(alpha: 0.35),
+                            blurRadius: 28,
+                            offset: const Offset(0, 10),
+                          ),
+                        ],
+                      ),
+                      child: const Center(
+                        child: FaIcon(
+                          FontAwesomeIcons.music,
+                          color: Colors.white,
+                          size: 44,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 20),
-                  Text(
-                    AppStrings.appName,
-                    style: Theme.of(context).textTheme.headlineLarge?.copyWith(
-                      color: AppColorsLight.onBackground,
-                      letterSpacing: 2,
+                    const SizedBox(height: 22),
+                    Text(
+                      AppStrings.appName,
+                      style: Theme.of(context).textTheme.headlineLarge?.copyWith(
+                        color: onBg,
+                        letterSpacing: 3,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Your mood. Your music.',
-                    style: Theme.of(
-                      context,
-                    ).textTheme.bodyMedium?.copyWith(color: AppColorsLight.subtext),
-                  ),
-                ],
+                    const SizedBox(height: 8),
+                    Text(
+                      'Your mood. Your music.',
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: subtext,
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
-  }
-}
-
-/// Sakura petal background — uses Lottie when the asset file is present,
-/// falls back to an animated gradient shimmer otherwise.
-class _PetalBackground extends StatefulWidget {
-  @override
-  State<_PetalBackground> createState() => _PetalBackgroundState();
-}
-
-class _PetalBackgroundState extends State<_PetalBackground> with SingleTickerProviderStateMixin {
-  late final AnimationController _shimmerCtrl;
-  late final Animation<double> _shimmerAnim;
-
-  static const _lottieAsset = 'assets/lottie/sakura_splash.json';
-
-  @override
-  void initState() {
-    super.initState();
-    _shimmerCtrl = AnimationController(vsync: this, duration: const Duration(seconds: 3))
-      ..repeat(reverse: true);
-    _shimmerAnim = CurvedAnimation(parent: _shimmerCtrl, curve: Curves.easeInOut);
-  }
-
-  @override
-  void dispose() {
-    _shimmerCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // Try Lottie; if not available, show animated gradient fallback
-    return FutureBuilder<bool>(
-      future: _assetExists(_lottieAsset),
-      builder: (context, snapshot) {
-        if (snapshot.data == true) {
-          return const _LottieSakura(asset: _lottieAsset);
-        }
-        return AnimatedBuilder(
-          animation: _shimmerAnim,
-          builder: (_, __) => Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Color.lerp(
-                    AppColorsLight.background,
-                    AppColorsLight.primary,
-                    _shimmerAnim.value,
-                  )!,
-                  AppColorsLight.background,
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Future<bool> _assetExists(String assetPath) async {
-    try {
-      await rootBundle.load(assetPath);
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-}
-
-class _LottieSakura extends StatelessWidget {
-  final String asset;
-  const _LottieSakura({required this.asset});
-
-  @override
-  Widget build(BuildContext context) {
-    return Lottie.asset(asset, fit: BoxFit.cover, repeat: true);
   }
 }

@@ -1,4 +1,3 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import '../../core/constants/app_colors.dart';
@@ -49,7 +48,7 @@ class ReimixDialog extends StatelessWidget {
                       width: 40,
                       height: 40,
                       decoration: BoxDecoration(
-                        color: activeAccent.withOpacity(0.15),
+                        color: activeAccent.withValues(alpha: 0.15),
                         shape: BoxShape.circle,
                       ),
                       child: Center(
@@ -122,7 +121,7 @@ class ReimixDialogMenuItem extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: isDark ? Colors.white.withOpacity(0.04) : Colors.black.withOpacity(0.02),
+          color: isDark ? Colors.white.withValues(alpha: 0.04) : Colors.black.withValues(alpha: 0.02),
           width: 1,
         ),
       ),
@@ -130,8 +129,8 @@ class ReimixDialogMenuItem extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         child: InkWell(
           onTap: onTap,
-          splashColor: activeIconColor.withOpacity(0.1),
-          highlightColor: activeIconColor.withOpacity(0.05),
+          splashColor: activeIconColor.withValues(alpha: 0.1),
+          highlightColor: activeIconColor.withValues(alpha: 0.05),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             child: Row(
@@ -151,7 +150,7 @@ class ReimixDialogMenuItem extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (trailing != null) trailing!,
+                ?trailing,
               ],
             ),
           ),

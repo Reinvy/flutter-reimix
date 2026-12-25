@@ -18,7 +18,7 @@ class AlbumsTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final asyncAlbums = ref.watch(albumsProvider);
-    final librarySongs = ref.watch(libraryProvider).valueOrNull ?? [];
+    final librarySongs = ref.watch(libraryProvider).value ?? [];
 
     return asyncAlbums.when(
       loading: () => _ShimmerGrid(),
@@ -89,7 +89,7 @@ class _ShimmerGrid extends StatelessWidget {
           childAspectRatio: 0.78,
         ),
         itemCount: 6,
-        itemBuilder: (_, __) => Container(
+        itemBuilder: (_, _) => Container(
           decoration: BoxDecoration(
             color: AppColorsLight.primary,
             borderRadius: BorderRadius.circular(20),

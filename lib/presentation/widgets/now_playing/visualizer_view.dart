@@ -127,7 +127,7 @@ class _VisualizerViewState extends State<VisualizerView> {
         child: RepaintBoundary(
           child: AnimatedBuilder(
             animation: widget.controller,
-            builder: (_, __) {
+            builder: (_, _) {
               return CustomPaint(
                 size: const Size(double.infinity, 160),
                 painter: FluidWavePainter(

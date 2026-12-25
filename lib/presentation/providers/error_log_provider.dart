@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../core/errors/app_exceptions.dart';
 import 'player_provider.dart';
 
@@ -16,8 +17,17 @@ class ErrorLogEntry {
 }
 
 /// A notifier that manages in-memory error logs.
-class ErrorLogNotifier extends StateNotifier<List<ErrorLogEntry>> {
-  ErrorLogNotifier() : super([]);
+class ErrorLogNotifier extends Notifier<List<ErrorLogEntry>> {
+  @override
+  List<ErrorLogEntry> build() {
+    // Automatically listen to the audio error stream and log playback exceptions.
+    ref.listen<AsyncValue<AudioException>>(audioErrorStreamProvider, (_, next) {
+      next.whenData((error) {
+        logError(error.message, details: error.cause?.toString());
+      });
+    });
+    return [];
+  }
 
   /// Appends a new error entry to the log.
   void logError(String message, {String? details}) {
@@ -38,19 +48,6 @@ class ErrorLogNotifier extends StateNotifier<List<ErrorLogEntry>> {
 }
 
 /// Provider for the list of error log entries.
-/// Listen/read this provider to display or modify logged errors.
-final errorLogProvider = StateNotifierProvider<ErrorLogNotifier, List<ErrorLogEntry>>((ref) {
-  final notifier = ErrorLogNotifier();
-
-  // Automatically listen to the audio error stream and log playback exceptions.
-  ref.listen<AsyncValue<AudioException>>(audioErrorStreamProvider, (previous, next) {
-    next.whenData((error) {
-      notifier.logError(
-        error.message,
-        details: error.cause?.toString(),
-      );
-    });
-  });
-
-  return notifier;
-});
+final errorLogProvider = NotifierProvider<ErrorLogNotifier, List<ErrorLogEntry>>(
+  ErrorLogNotifier.new,
+);

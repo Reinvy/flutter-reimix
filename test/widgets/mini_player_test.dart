@@ -16,8 +16,8 @@ import '../helpers/test_fixtures.dart';
 // Minimal router needed because MiniPlayer uses context.push
 final _router = GoRouter(
   routes: [
-    GoRoute(path: '/', builder: (_, __) => const _TestShell()),
-    GoRoute(path: '/now-playing', builder: (_, __) => const Scaffold()),
+    GoRoute(path: '/', builder: (_, _) => const _TestShell()),
+    GoRoute(path: '/now-playing', builder: (_, _) => const Scaffold()),
   ],
 );
 

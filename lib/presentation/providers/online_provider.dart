@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,8 +14,9 @@ import 'library_provider.dart';
 
 // ── YouTube Search Notifier ──────────────────────────────────────────────────
 
-class YoutubeSearchNotifier extends StateNotifier<AsyncValue<List<Song>>> {
-  YoutubeSearchNotifier() : super(const AsyncValue.data([]));
+class YoutubeSearchNotifier extends Notifier<AsyncValue<List<Song>>> {
+  @override
+  AsyncValue<List<Song>> build() => const AsyncValue.data([]);
 
   Future<void> search(String query) async {
     if (query.trim().isEmpty) {
@@ -26,11 +28,9 @@ class YoutubeSearchNotifier extends StateNotifier<AsyncValue<List<Song>>> {
     final yt = YoutubeExplode();
     try {
       final results = await yt.search.search(query);
+      if (!ref.mounted) return;
       final songs = results.map((video) {
-        // Generate a unique non-zero integer ID from the video hash code.
-        // Make it negative to clearly separate from local media store positive IDs.
         final id = -video.id.value.hashCode.abs();
-
         return Song(
           id: id,
           filePath: 'youtube://${video.id.value}',
@@ -45,6 +45,7 @@ class YoutubeSearchNotifier extends StateNotifier<AsyncValue<List<Song>>> {
 
       state = AsyncValue.data(songs);
     } catch (e, stack) {
+      if (!ref.mounted) return;
       state = AsyncValue.error(e, stack);
     } finally {
       yt.close();
@@ -52,24 +53,22 @@ class YoutubeSearchNotifier extends StateNotifier<AsyncValue<List<Song>>> {
   }
 }
 
-final youtubeSearchProvider = StateNotifierProvider<YoutubeSearchNotifier, AsyncValue<List<Song>>>((
-  ref,
-) {
-  return YoutubeSearchNotifier();
-});
+final youtubeSearchProvider =
+    NotifierProvider<YoutubeSearchNotifier, AsyncValue<List<Song>>>(YoutubeSearchNotifier.new);
 
 // ── Download Queue Notifier ──────────────────────────────────────────────────
 
-class DownloadQueueNotifier extends StateNotifier<Map<String, double>> {
-  DownloadQueueNotifier() : super({}) {
-    scheduleMicrotask(() => _loadQueue());
-  }
-
-  Ref? _ref;
+class DownloadQueueNotifier extends Notifier<Map<String, double>> {
   final List<Song> _downloadQueue = [];
   final Set<String> _activeDownloads = {};
   final Map<String, String> _speeds = {};
   final Map<String, String> _etas = {};
+
+  @override
+  Map<String, double> build() {
+    scheduleMicrotask(_loadQueue);
+    return {};
+  }
 
   bool isDownloading(String videoId) => state.containsKey(videoId);
   double? getProgress(String videoId) => state[videoId];
@@ -80,6 +79,7 @@ class DownloadQueueNotifier extends StateNotifier<Map<String, double>> {
   Future<void> _loadQueue() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (!ref.mounted) return;
       final queueJson = prefs.getString('pending_download_queue');
       if (queueJson != null) {
         final list = jsonDecode(queueJson) as List;
@@ -94,7 +94,7 @@ class DownloadQueueNotifier extends StateNotifier<Map<String, double>> {
   Future<void> _saveQueue() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final list = _downloadQueue.map((s) => _songToMap(s)).toList();
+      final list = _downloadQueue.map(_songToMap).toList();
       await prefs.setString('pending_download_queue', jsonEncode(list));
     } catch (_) {}
   }
@@ -109,12 +109,12 @@ class DownloadQueueNotifier extends StateNotifier<Map<String, double>> {
       _startDownload(song);
     } else {
       _downloadQueue.add(song);
-      state = {...state, videoId: -1.0}; // -1.0 means Queued
+      state = {...state, videoId: -1.0};
       _saveQueue();
     }
   }
 
-  Future<bool> download(Song song, WidgetRef ref) async {
+  Future<bool> download(Song song, [WidgetRef? widgetRef]) async {
     final videoId = song.filePath.replaceFirst('youtube://', '');
     if (state.containsKey(videoId)) return false;
 
@@ -157,32 +157,31 @@ class DownloadQueueNotifier extends StateNotifier<Map<String, double>> {
 
         final now = DateTime.now();
         final deltaMs = now.difference(lastUpdateTime).inMilliseconds;
-        
+
         if (deltaMs >= 500 || downloadedBytes == totalBytes) {
           final progress = downloadedBytes / totalBytes;
-          
           final timeSinceStart = now.difference(startTime).inMilliseconds;
-          final averageSpeedBps = timeSinceStart > 0 ? (downloadedBytes / (timeSinceStart / 1000)) : 0.0;
-          
-          String speedStr;
+          final averageSpeedBps =
+              timeSinceStart > 0 ? (downloadedBytes / (timeSinceStart / 1000)) : 0.0;
+
           if (averageSpeedBps > 1024 * 1024) {
-            speedStr = '${(averageSpeedBps / (1024 * 1024)).toStringAsFixed(1)} MB/s';
+            _speeds[videoId] = '${(averageSpeedBps / (1024 * 1024)).toStringAsFixed(1)} MB/s';
           } else {
-            speedStr = '${(averageSpeedBps / 1024).toStringAsFixed(0)} KB/s';
+            _speeds[videoId] = '${(averageSpeedBps / 1024).toStringAsFixed(0)} KB/s';
           }
-          _speeds[videoId] = speedStr;
 
           if (averageSpeedBps > 0) {
             final remainingBytes = totalBytes - downloadedBytes;
             final remainingSeconds = (remainingBytes / averageSpeedBps).round();
             final minutes = remainingSeconds ~/ 60;
             final seconds = remainingSeconds % 60;
-            _etas[videoId] = '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+            _etas[videoId] =
+                '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
           } else {
             _etas[videoId] = '--:--';
           }
 
-          if (mounted) {
+          if (ref.mounted) {
             state = {...state, videoId: progress};
           }
           lastUpdateTime = now;
@@ -202,8 +201,7 @@ class DownloadQueueNotifier extends StateNotifier<Map<String, double>> {
         ..dateAdded = DateTime.now();
 
       objectBox.songBox.put(model);
-
-    } catch (e) {
+    } catch (_) {
       try {
         final docsDir = await getApplicationDocumentsDirectory();
         final localPath = '${docsDir.path}/Downloads/youtube_$videoId.m4a';
@@ -223,21 +221,18 @@ class DownloadQueueNotifier extends StateNotifier<Map<String, double>> {
       _speeds.remove(videoId);
       _etas.remove(videoId);
       _activeDownloads.remove(videoId);
-      
-      if (mounted) {
+
+      if (ref.mounted) {
         final updated = Map<String, double>.from(state)..remove(videoId);
         state = updated;
-      }
-      
-      if (mounted) {
-        _ref?.invalidate(libraryProvider);
+        ref.invalidate(libraryProvider);
       }
 
       if (_downloadQueue.isNotEmpty) {
         final nextSong = _downloadQueue.removeAt(0);
         final nextVideoId = nextSong.filePath.replaceFirst('youtube://', '');
         _activeDownloads.add(nextVideoId);
-        if (mounted) {
+        if (ref.mounted) {
           state = {...state, nextVideoId: 0.0};
         }
         _saveQueue();
@@ -273,14 +268,8 @@ class DownloadQueueNotifier extends StateNotifier<Map<String, double>> {
   }
 }
 
-final downloadQueueProvider = StateNotifierProvider<DownloadQueueNotifier, Map<String, double>>((
-  ref,
-) {
-  final notifier = DownloadQueueNotifier();
-  notifier._ref = ref;
-  return notifier;
-});
-
+final downloadQueueProvider =
+    NotifierProvider<DownloadQueueNotifier, Map<String, double>>(DownloadQueueNotifier.new);
 
 // ── Online Recent Searches Notifier ──────────────────────────────────────────
 
@@ -301,7 +290,7 @@ class OnlineRecentsNotifier extends AsyncNotifier<List<String>> {
     final q = query.trim();
     if (q.isEmpty) return;
 
-    final current = state.valueOrNull ?? [];
+    final current = state.value ?? [];
     final updated = [q, ...current.where((item) => item != q)].take(10).toList();
     state = AsyncValue.data(updated);
 
@@ -312,7 +301,7 @@ class OnlineRecentsNotifier extends AsyncNotifier<List<String>> {
   }
 
   Future<void> remove(String query) async {
-    final current = state.valueOrNull ?? [];
+    final current = state.value ?? [];
     final updated = current.where((item) => item != query).toList();
     state = AsyncValue.data(updated);
 
@@ -331,14 +320,15 @@ class OnlineRecentsNotifier extends AsyncNotifier<List<String>> {
   }
 }
 
-final onlineRecentsProvider = AsyncNotifierProvider<OnlineRecentsNotifier, List<String>>(() {
-  return OnlineRecentsNotifier();
-});
+final onlineRecentsProvider = AsyncNotifierProvider<OnlineRecentsNotifier, List<String>>(
+  OnlineRecentsNotifier.new,
+);
 
 // ── Online Search Autocomplete Suggestions ───────────────────────────────────
 
-class OnlineSuggestNotifier extends StateNotifier<AsyncValue<List<String>>> {
-  OnlineSuggestNotifier() : super(const AsyncValue.data([]));
+class OnlineSuggestNotifier extends Notifier<AsyncValue<List<String>>> {
+  @override
+  AsyncValue<List<String>> build() => const AsyncValue.data([]);
 
   Future<void> fetchSuggestions(String query) async {
     if (query.trim().isEmpty) {
@@ -349,8 +339,10 @@ class OnlineSuggestNotifier extends StateNotifier<AsyncValue<List<String>>> {
     final yt = YoutubeExplode();
     try {
       final suggestions = await yt.search.getQuerySuggestions(query);
+      if (!ref.mounted) return;
       state = AsyncValue.data(suggestions);
     } catch (e, stack) {
+      if (!ref.mounted) return;
       state = AsyncValue.error(e, stack);
     } finally {
       yt.close();
@@ -363,9 +355,7 @@ class OnlineSuggestNotifier extends StateNotifier<AsyncValue<List<String>>> {
 }
 
 final onlineSuggestProvider =
-    StateNotifierProvider<OnlineSuggestNotifier, AsyncValue<List<String>>>((ref) {
-  return OnlineSuggestNotifier();
-});
+    NotifierProvider<OnlineSuggestNotifier, AsyncValue<List<String>>>(OnlineSuggestNotifier.new);
 
 // ── Online Playlist Model & Search Notifier ──────────────────────────────────
 
@@ -383,8 +373,9 @@ class OnlinePlaylist {
   });
 }
 
-class YoutubePlaylistSearchNotifier extends StateNotifier<AsyncValue<List<OnlinePlaylist>>> {
-  YoutubePlaylistSearchNotifier() : super(const AsyncValue.data([]));
+class YoutubePlaylistSearchNotifier extends Notifier<AsyncValue<List<OnlinePlaylist>>> {
+  @override
+  AsyncValue<List<OnlinePlaylist>> build() => const AsyncValue.data([]);
 
   Future<void> search(String query) async {
     if (query.trim().isEmpty) {
@@ -395,17 +386,21 @@ class YoutubePlaylistSearchNotifier extends StateNotifier<AsyncValue<List<Online
     final yt = YoutubeExplode();
     try {
       final results = await yt.search.searchContent(query, filter: TypeFilters.playlist);
+      if (!ref.mounted) return;
       final playlists = results
           .whereType<SearchPlaylist>()
-          .map((res) => OnlinePlaylist(
-                id: res.id.value,
-                title: res.title,
-                videoCount: res.videoCount,
-                thumbnailUrl: res.thumbnails.isNotEmpty ? res.thumbnails.first.url.toString() : '',
-              ))
+          .map(
+            (res) => OnlinePlaylist(
+              id: res.id.value,
+              title: res.title,
+              videoCount: res.videoCount,
+              thumbnailUrl: res.thumbnails.isNotEmpty ? res.thumbnails.first.url.toString() : '',
+            ),
+          )
           .toList();
       state = AsyncValue.data(playlists);
     } catch (e, stack) {
+      if (!ref.mounted) return;
       state = AsyncValue.error(e, stack);
     } finally {
       yt.close();
@@ -418,9 +413,9 @@ class YoutubePlaylistSearchNotifier extends StateNotifier<AsyncValue<List<Online
 }
 
 final youtubePlaylistSearchProvider =
-    StateNotifierProvider<YoutubePlaylistSearchNotifier, AsyncValue<List<OnlinePlaylist>>>((ref) {
-  return YoutubePlaylistSearchNotifier();
-});
+    NotifierProvider<YoutubePlaylistSearchNotifier, AsyncValue<List<OnlinePlaylist>>>(
+      YoutubePlaylistSearchNotifier.new,
+    );
 
 // ── Playlist Videos Provider ──────────────────────────────────────────────────
 
@@ -448,14 +443,19 @@ final playlistVideosProvider = FutureProvider.family<List<Song>, String>((ref, p
 
 // ── YouTube Trending Music Notifier ──────────────────────────────────────────
 
-class YoutubeTrendingNotifier extends StateNotifier<AsyncValue<List<Song>>> {
-  YoutubeTrendingNotifier() : super(const AsyncValue.data([]));
+class YoutubeTrendingNotifier extends Notifier<AsyncValue<List<Song>>> {
+  @override
+  AsyncValue<List<Song>> build() {
+    scheduleMicrotask(fetchTrending);
+    return const AsyncValue.data([]);
+  }
 
   Future<void> fetchTrending() async {
     state = const AsyncValue.loading();
     final yt = YoutubeExplode();
     try {
-      final results = await yt.search.search("Trending Music");
+      final results = await yt.search.search('Trending Music');
+      if (!ref.mounted) return;
       final songs = results.map((video) {
         final id = -video.id.value.hashCode.abs();
         return Song(
@@ -471,6 +471,7 @@ class YoutubeTrendingNotifier extends StateNotifier<AsyncValue<List<Song>>> {
       }).toList();
       state = AsyncValue.data(songs);
     } catch (e, stack) {
+      if (!ref.mounted) return;
       state = AsyncValue.error(e, stack);
     } finally {
       yt.close();
@@ -479,6 +480,4 @@ class YoutubeTrendingNotifier extends StateNotifier<AsyncValue<List<Song>>> {
 }
 
 final youtubeTrendingProvider =
-    StateNotifierProvider<YoutubeTrendingNotifier, AsyncValue<List<Song>>>((ref) {
-  return YoutubeTrendingNotifier()..fetchTrending();
-});
+    NotifierProvider<YoutubeTrendingNotifier, AsyncValue<List<Song>>>(YoutubeTrendingNotifier.new);

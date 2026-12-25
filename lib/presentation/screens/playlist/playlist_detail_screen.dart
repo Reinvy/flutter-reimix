@@ -375,7 +375,7 @@ class _HeaderCollage extends StatelessWidget {
               (p) => Image.file(
                 File(p),
                 fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => _fallback(accent),
+                errorBuilder: (_, _, _) => _fallback(accent),
               ),
             )
             .toList(),

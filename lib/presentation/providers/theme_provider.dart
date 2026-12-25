@@ -5,10 +5,9 @@ import '../../main.dart' show objectBox;
 
 /// Controls the app-wide ThemeMode (light / dark / system).
 /// Persists the selection to ObjectBox [AppSettings].
-class ThemeModeNotifier extends StateNotifier<ThemeMode> {
-  ThemeModeNotifier() : super(_loadInitial());
-
-  static ThemeMode _loadInitial() {
+class ThemeModeNotifier extends Notifier<ThemeMode> {
+  @override
+  ThemeMode build() {
     final settings = objectBox.getSettings();
     return switch (settings.themeMode) {
       'light' => ThemeMode.light,
@@ -29,6 +28,4 @@ class ThemeModeNotifier extends StateNotifier<ThemeMode> {
   }
 }
 
-final themeProvider = StateNotifierProvider<ThemeModeNotifier, ThemeMode>(
-  (_) => ThemeModeNotifier(),
-);
+final themeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(ThemeModeNotifier.new);

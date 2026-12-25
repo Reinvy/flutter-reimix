@@ -217,7 +217,7 @@ class _MainShellState extends ConsumerState<_MainShell> {
     final mood = ref.watch(moodProvider);
 
     // Keep the error log active to capture errors.
-    ref.listen<List<ErrorLogEntry>>(errorLogProvider, (_, __) {});
+    ref.listen<List<ErrorLogEntry>>(errorLogProvider, (_, _) {});
 
     // Show a snackbar when an audio file cannot be played, then skip to next.
     ref.listen<AsyncValue<AudioException>>(audioErrorStreamProvider, (_, next) {

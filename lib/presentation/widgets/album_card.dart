@@ -75,7 +75,7 @@ class AlbumCard extends StatelessWidget {
       return Image.file(
         File(album.artPath!),
         fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => _shimmerOrPlaceholder(false),
+        errorBuilder: (_, _, _) => _shimmerOrPlaceholder(false),
       );
     }
     return _shimmerOrPlaceholder(true);

@@ -7,7 +7,7 @@ import 'package:reimix/presentation/providers/mood_provider.dart';
 void main() {
   ProviderContainer makeContainer(MoodType initial) {
     return ProviderContainer(
-      overrides: [moodProvider.overrideWith((ref) => MoodNotifier.withInitialState(initial))],
+      overrides: [moodProvider.overrideWith(() => MoodNotifier(initial))],
     );
   }
 
@@ -29,19 +29,21 @@ void main() {
       final container = makeContainer(MoodType.calm);
       addTearDown(container.dispose);
 
-      // Wrap in override that skips ObjectBox persistence
-      final notifier = MoodNotifier.withInitialState(MoodType.calm);
-      notifier.setMoodWithoutPersistence(MoodType.sad);
+      container.read(moodProvider.notifier).setMoodWithoutPersistence(MoodType.sad);
 
-      expect(notifier.state, MoodType.sad);
+      expect(container.read(moodProvider), MoodType.sad);
     });
 
     test('all 5 moods can be set without error', () {
       for (final mood in MoodType.values) {
-        final notifier = MoodNotifier.withInitialState(MoodType.calm);
+        final container = makeContainer(MoodType.calm);
+        addTearDown(container.dispose);
 
-        expect(() => notifier.setMoodWithoutPersistence(mood), returnsNormally);
-        expect(notifier.state, mood);
+        expect(
+          () => container.read(moodProvider.notifier).setMoodWithoutPersistence(mood),
+          returnsNormally,
+        );
+        expect(container.read(moodProvider), mood);
       }
     });
   });

@@ -21,7 +21,7 @@ late MockReimixAudioHandler mockHandler;
 Widget _wrapHome({MoodType initialMood = MoodType.calm}) {
   return ProviderScope(
     overrides: [
-      moodProvider.overrideWith((ref) => MoodNotifier.withInitialState(initialMood)),
+      moodProvider.overrideWith(() => MoodNotifier(initialMood)),
       audioHandlerProvider.overrideWithValue(mockHandler),
     ],
     child: const MaterialApp(home: HomeScreen()),
@@ -73,7 +73,7 @@ void main() {
     testWidgets('tapping Sad chip updates moodProvider state', (tester) async {
       final container = ProviderContainer(
         overrides: [
-          moodProvider.overrideWith((ref) => MoodNotifier.withInitialState(MoodType.calm)),
+          moodProvider.overrideWith(() => MoodNotifier(MoodType.calm)),
           audioHandlerProvider.overrideWithValue(mockHandler),
         ],
       );
@@ -98,7 +98,7 @@ void main() {
     testWidgets('tapping Focus chip updates moodProvider state', (tester) async {
       final container = ProviderContainer(
         overrides: [
-          moodProvider.overrideWith((ref) => MoodNotifier.withInitialState(MoodType.calm)),
+          moodProvider.overrideWith(() => MoodNotifier(MoodType.calm)),
           audioHandlerProvider.overrideWithValue(mockHandler),
         ],
       );

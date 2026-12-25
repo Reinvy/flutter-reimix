@@ -50,29 +50,37 @@ lib/
 - **External Dependencies**: Use standard package imports.
   - *Correct*: `import 'package:flutter_riverpod/flutter_riverpod.dart';`
 
-### 3.2 State Management (Riverpod)
-- **NO Code Generation**: Even though Riverpod generator annotations exist in dependencies, **DO NOT** use `@riverpod` or code generation (`.g.dart` files) for providers.
-- All providers and notifiers must be written manually:
-  - Use `StateNotifier` + `StateNotifierProvider` for synchronous or simple state.
+### 3.2 State Management (Riverpod 3.x)
+- **NO Code Generation & NO Legacy API**: **DO NOT** use `@riverpod` code generation (`.g.dart` files) and **DO NOT** import `package:flutter_riverpod/legacy.dart`.
+- All providers and notifiers must be written manually using Riverpod 3.x APIs:
+  - Use `Notifier` + `NotifierProvider` for synchronous or simple state (instead of `StateNotifier` or `StateProvider`).
   - Use `AsyncNotifier` + `AsyncNotifierProvider` for asynchronous state.
-  - Use standard `Provider`, `FutureProvider`, and `StateProvider` where appropriate.
+  - Always guard state updates after `await` with `if (!ref.mounted) return;`.
+  - Use `AsyncValue.value` (not the removed `.valueOrNull`).
+  - Use standard `Provider`, `FutureProvider`, and `StreamProvider` where appropriate.
+  - Use `ref.watch(provider.select(...))` inside list/grid builders to avoid unnecessary rebuilds.
 
 ### 3.3 Database Models & Persistence (ObjectBox)
 - Database entity classes must be located in `lib/data/models/` and suffixed with `Model` (e.g., `SongModel`).
 - Annotate ObjectBox models with `@Entity()`, `@Id()`, and other required ObjectBox decorators.
 - Define custom datetime values as `@Property(type: PropertyType.date)`.
+- Keep existing entity class names and persisted fields (e.g. `AppSettings.sakuraModeEnabled`) when evolving schemas so ObjectBox UIDs migrate additively with zero data loss.
 - When changes are made to ObjectBox models, run build runner:
-  ```powershell
-  flutter pub run build_runner build --delete-conflicting-outputs
+  ```bash
+  dart run build_runner build --delete-conflicting-outputs
   ```
-- **Mapping**: Data models must never leakage to the domain layer. Map `SongModel` to `Song` (and vice-versa) inside `lib/data/repositories_impl/` using mapper functions.
+- **Mapping**: Data models must never leak to the domain layer. Map `SongModel` to `Song` (and vice-versa) inside `lib/data/mappers/`.
 
-### 3.4 UI Styling, Typography & Design System
-- Avoid hardcoded values (colors, margins, padding, text sizes). Always use tokens:
-  - Colors: `AppColorsLight` and `AppColorsDark` from `lib/core/constants/app_colors.dart`.
+### 3.4 UI Styling, Typography, Localization & Design System
+- Avoid hardcoded values (colors, margins, padding, text sizes, or user-visible strings). Always use tokens:
+  - Colors: `AppColorsLight` and `AppColorsDark` from `lib/core/constants/app_colors.dart`, and `ReimixThemeColors` (`Theme.of(context).extension<ReimixThemeColors>()`).
+  - Alpha colors: Always use `.withValues(alpha: ...)` — **never** `.withOpacity(...)`.
   - Dimensions: Spacing, border radius, and icon sizes from `lib/core/constants/app_dimensions.dart`.
   - Text Styles: Typography scale utilizing Google Fonts' Nunito typeface from `lib/core/constants/app_text_styles.dart`.
+  - Localization: Always use `context.l10n` (`AppLocalizations`) for user-facing strings (full EN & ID support).
+  - Artwork: Always render album/song artwork using `SongArtwork` (never raw `Image.file` on potentially remote URLs or infinite shimmer).
 - Mood colors override base themes dynamically. Use `MoodTheme.of(mood)` to get colors for the active mood.
+- Dependency Injection: Never import global singletons from `main.dart` inside `core/`, `data/`, `domain/`, or `presentation/`. Always read dependencies through `lib/presentation/providers/di_providers.dart`.
 
 ---
 

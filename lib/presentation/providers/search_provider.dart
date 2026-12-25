@@ -27,17 +27,21 @@ class SearchState {
 
 // ── Notifier ──────────────────────────────────────────────────────────────────
 
-class SearchNotifier extends StateNotifier<SearchState> {
+class SearchNotifier extends Notifier<SearchState> {
   Timer? _debounce;
 
-  SearchNotifier() : super(const SearchState());
+  @override
+  SearchState build() {
+    ref.onDispose(() => _debounce?.cancel());
+    return const SearchState();
+  }
 
   void setQuery(String q) {
     _debounce?.cancel();
     state = state.copyWith(query: q);
     if (q.trim().isEmpty) return;
     _debounce = Timer(const Duration(milliseconds: 300), () {
-      // Force providers watching this state to recompute
+      if (!ref.mounted) return;
       state = state.copyWith(query: q);
     });
   }
@@ -60,15 +64,9 @@ class SearchNotifier extends StateNotifier<SearchState> {
   void clearRecents() {
     state = state.copyWith(recentSearches: []);
   }
-
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    super.dispose();
-  }
 }
 
-final searchProvider = StateNotifierProvider<SearchNotifier, SearchState>((_) => SearchNotifier());
+final searchProvider = NotifierProvider<SearchNotifier, SearchState>(SearchNotifier.new);
 
 // ── Result model ──────────────────────────────────────────────────────────────
 
@@ -107,7 +105,6 @@ final searchResultsProvider = FutureProvider<SearchResults>((ref) async {
       .take(20)
       .toList();
 
-  // Derive albums & artists from all songs
   final albumMap = <String, Album>{};
   for (final s in songsAsync) {
     final albumName = s.album;

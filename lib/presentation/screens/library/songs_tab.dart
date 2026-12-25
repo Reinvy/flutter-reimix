@@ -12,7 +12,6 @@ import '../../../domain/entities/song.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/mood_provider.dart';
 import '../../providers/player_provider.dart';
-import '../../widgets/glassmorphic_card.dart';
 import '../../widgets/song_list_tile.dart';
 import '../../widgets/reimix_dialog.dart';
 
@@ -274,7 +273,7 @@ class _ShimmerList extends StatelessWidget {
       highlightColor: AppColorsLight.secondary.withAlpha(100),
       child: ListView.builder(
         itemCount: 10,
-        itemBuilder: (_, __) => Padding(
+        itemBuilder: (_, _) => Padding(
           padding: const EdgeInsets.symmetric(
             horizontal: AppDimensions.screenPaddingH,
             vertical: AppDimensions.sp8,
@@ -348,8 +347,8 @@ class _SortDialog extends StatelessWidget {
             icon: icon,
             label: label,
             onTap: () => onSelected(mode),
-            iconColor: isSelected ? accentColor : accentColor.withOpacity(0.5),
-            textColor: isSelected ? textColor : textColor.withOpacity(0.6),
+            iconColor: isSelected ? accentColor : accentColor.withValues(alpha: 0.5),
+            textColor: isSelected ? textColor : textColor.withValues(alpha: 0.6),
             trailing: isSelected
                 ? FaIcon(
                     FontAwesomeIcons.check,

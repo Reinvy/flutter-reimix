@@ -34,24 +34,24 @@ class LyricsState {
   }
 }
 
-class LyricsNotifier extends StateNotifier<LyricsState> {
-  final LyricsRepositoryImpl _repo;
+class LyricsNotifier extends Notifier<LyricsState> {
+  @override
+  LyricsState build() => const LyricsState();
 
-  LyricsNotifier(this._repo) : super(const LyricsState());
+  LyricsRepositoryImpl get _repo => ref.read(lyricsRepositoryProvider);
 
   /// Loads lyrics for [song], first from cache, then from LRCLIB if not found.
   Future<void> loadLyrics(Song song) async {
     if (state.isLoading) return;
     state = const LyricsState(isLoading: true);
 
-    // Try cache first
     final cached = await _repo.getCachedLyrics(song.id);
+    if (!ref.mounted) return;
     if (cached != null) {
       state = LyricsState(lyrics: cached);
       return;
     }
 
-    // Fetch from LRCLIB
     final title = song.title;
     final artist = song.artist ?? '';
     final durationSec = song.durationMs > 0 ? song.durationMs ~/ 1000 : null;
@@ -62,6 +62,7 @@ class LyricsNotifier extends StateNotifier<LyricsState> {
       artist: artist,
       durationSeconds: durationSec,
     );
+    if (!ref.mounted) return;
 
     if (fetched != null) {
       state = LyricsState(lyrics: fetched);
@@ -74,6 +75,4 @@ class LyricsNotifier extends StateNotifier<LyricsState> {
   void clear() => state = const LyricsState();
 }
 
-final lyricsProvider = StateNotifierProvider<LyricsNotifier, LyricsState>((ref) {
-  return LyricsNotifier(ref.read(lyricsRepositoryProvider));
-});
+final lyricsProvider = NotifierProvider<LyricsNotifier, LyricsState>(LyricsNotifier.new);

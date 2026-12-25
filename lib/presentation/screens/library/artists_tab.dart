@@ -20,7 +20,7 @@ class ArtistsTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final asyncArtists = ref.watch(artistsProvider);
-    final librarySongs = ref.watch(libraryProvider).valueOrNull ?? [];
+    final librarySongs = ref.watch(libraryProvider).value ?? [];
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     // Mood-specific styles
@@ -135,7 +135,7 @@ class _ShimmerList extends StatelessWidget {
       child: ListView.builder(
         padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH, vertical: 12),
         itemCount: 8,
-        itemBuilder: (_, __) => Padding(
+        itemBuilder: (_, _) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 8.0),
           child: Row(
             children: [

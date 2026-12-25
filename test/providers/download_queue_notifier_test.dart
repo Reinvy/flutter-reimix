@@ -1,20 +1,13 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mocktail/mocktail.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:reimix/domain/entities/song.dart';
 import 'package:reimix/presentation/providers/online_provider.dart';
 
 import '../helpers/test_fixtures.dart';
 
-class MockWidgetRef extends Mock implements WidgetRef {}
-
 void main() {
-  late MockWidgetRef mockRef;
-
   setUp(() {
-    mockRef = MockWidgetRef();
     SharedPreferences.setMockInitialValues({});
   });
 
@@ -37,9 +30,9 @@ void main() {
       final s2 = fakeSong(id: 102, filePath: 'youtube://vid2');
       final s3 = fakeSong(id: 103, filePath: 'youtube://vid3');
 
-      notifier.download(s1, mockRef);
-      notifier.download(s2, mockRef);
-      notifier.download(s3, mockRef);
+      notifier.download(s1);
+      notifier.download(s2);
+      notifier.download(s3);
 
       final state = container.read(downloadQueueProvider);
       expect(state['vid1'], equals(0.0));
@@ -59,18 +52,18 @@ void main() {
       final s4 = fakeSong(id: 104, filePath: 'youtube://vid4');
       final s5 = fakeSong(id: 105, filePath: 'youtube://vid5');
 
-      notifier.download(s1, mockRef);
-      notifier.download(s2, mockRef);
-      notifier.download(s3, mockRef);
-      notifier.download(s4, mockRef);
-      notifier.download(s5, mockRef);
+      notifier.download(s1);
+      notifier.download(s2);
+      notifier.download(s3);
+      notifier.download(s4);
+      notifier.download(s5);
 
       final state = container.read(downloadQueueProvider);
       expect(state['vid1'], equals(0.0));
       expect(state['vid2'], equals(0.0));
       expect(state['vid3'], equals(0.0));
-      expect(state['vid4'], equals(-1.0)); // Queued
-      expect(state['vid5'], equals(-1.0)); // Queued
+      expect(state['vid4'], equals(-1.0));
+      expect(state['vid5'], equals(-1.0));
 
       expect(notifier.isQueued('vid4'), isTrue);
       expect(notifier.isQueued('vid1'), isFalse);

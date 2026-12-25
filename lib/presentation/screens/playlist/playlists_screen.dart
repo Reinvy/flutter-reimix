@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import '../../widgets/reimix_dialog.dart';
@@ -87,9 +86,9 @@ class PlaylistsScreen extends ConsumerWidget {
                               subtitle: recentlyPlayedAsync.when(
                                 data: (s) => '${s.length} songs',
                                 loading: () => '—',
-                                error: (_, __) => '—',
+                                error: (_, _) => '—',
                               ),
-                              songs: recentlyPlayedAsync.valueOrNull ?? [],
+                              songs: recentlyPlayedAsync.value ?? [],
                               smartType: 'recently_played',
                               onTap: () => context.go('/playlists/smart/recently_played'),
                               gradientColors: [
@@ -106,9 +105,9 @@ class PlaylistsScreen extends ConsumerWidget {
                               subtitle: ref.watch(libraryProvider).when(
                                     data: (s) => '${s.where((x) => x.playCount > 5).length} songs',
                                     loading: () => '—',
-                                    error: (_, __) => '—',
+                                    error: (_, _) => '—',
                                   ),
-                              songs: ref.watch(libraryProvider).valueOrNull
+                              songs: ref.watch(libraryProvider).value
                                       ?.where((s) => s.playCount > 5)
                                       .toList() ??
                                   [],
@@ -128,9 +127,9 @@ class PlaylistsScreen extends ConsumerWidget {
                               subtitle: favoritesAsync.when(
                                 data: (s) => '${s.length} songs',
                                 loading: () => '—',
-                                error: (_, __) => '—',
+                                error: (_, _) => '—',
                               ),
-                              songs: favoritesAsync.valueOrNull ?? [],
+                              songs: favoritesAsync.value ?? [],
                               smartType: 'favorites',
                               onTap: () => context.go('/playlists/smart/favorites'),
                               gradientColors: const [
@@ -154,9 +153,9 @@ class PlaylistsScreen extends ConsumerWidget {
                                     subtitle: recentlyPlayedAsync.when(
                                       data: (s) => '${s.length} songs',
                                       loading: () => '—',
-                                      error: (_, __) => '—',
+                                      error: (_, _) => '—',
                                     ),
-                                    songs: recentlyPlayedAsync.valueOrNull ?? [],
+                                    songs: recentlyPlayedAsync.value ?? [],
                                     smartType: 'recently_played',
                                     onTap: () => context.go('/playlists/smart/recently_played'),
                                     gradientColors: [
@@ -176,9 +175,9 @@ class PlaylistsScreen extends ConsumerWidget {
                                     subtitle: ref.watch(libraryProvider).when(
                                           data: (s) => '${s.where((x) => x.playCount > 5).length} songs',
                                           loading: () => '—',
-                                          error: (_, __) => '—',
+                                          error: (_, _) => '—',
                                         ),
-                                    songs: ref.watch(libraryProvider).valueOrNull
+                                    songs: ref.watch(libraryProvider).value
                                             ?.where((s) => s.playCount > 5)
                                             .toList() ??
                                         [],
@@ -202,9 +201,9 @@ class PlaylistsScreen extends ConsumerWidget {
                               subtitle: favoritesAsync.when(
                                 data: (s) => '${s.length} songs',
                                 loading: () => '—',
-                                error: (_, __) => '—',
+                                error: (_, _) => '—',
                               ),
-                              songs: favoritesAsync.valueOrNull ?? [],
+                              songs: favoritesAsync.value ?? [],
                               smartType: 'favorites',
                               onTap: () => context.go('/playlists/smart/favorites'),
                               gradientColors: const [
@@ -364,44 +363,6 @@ class PlaylistsScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildContextSheetCover(Playlist pl) {
-    if (pl.coverImagePath != null && pl.coverImagePath!.isNotEmpty) {
-      final file = File(pl.coverImagePath!);
-      if (file.existsSync()) {
-        return Image.file(
-          file,
-          width: 48,
-          height: 48,
-          fit: BoxFit.cover,
-        );
-      }
-    }
-    final arts = pl.songs
-        .where((s) => s.albumArtPath != null && s.albumArtPath!.isNotEmpty)
-        .map((s) => s.albumArtPath!)
-        .take(4)
-        .toList();
-    if (arts.length >= 4) {
-      return SizedBox(
-        width: 48,
-        height: 48,
-        child: GridView.count(
-          crossAxisCount: 2,
-          physics: const NeverScrollableScrollPhysics(),
-          children: arts.map((p) => Image.file(File(p), fit: BoxFit.cover)).toList(),
-        ),
-      );
-    }
-    return Container(
-      width: 48,
-      height: 48,
-      color: AppColorsLight.primary.withOpacity(0.3),
-      child: const Center(
-        child: FaIcon(FontAwesomeIcons.music, color: AppColorsLight.accent, size: 18),
-      ),
-    );
-  }
-
   Future<void> _confirmDelete(BuildContext context, WidgetRef ref, Playlist pl) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -456,7 +417,7 @@ class _SmartPlaylistCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
-            color: gradientColors.first.withOpacity(0.35),
+            color: gradientColors.first.withValues(alpha: 0.35),
             blurRadius: 12,
             offset: const Offset(0, 6),
           ),
@@ -499,7 +460,7 @@ class _SmartPlaylistCard extends StatelessWidget {
                           Container(
                             padding: const EdgeInsets.all(10),
                             decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.2),
+                              color: Colors.white.withValues(alpha: 0.2),
                               shape: BoxShape.circle,
                             ),
                             child: FaIcon(icon, color: Colors.white, size: 18),
@@ -508,7 +469,7 @@ class _SmartPlaylistCard extends StatelessWidget {
                             Container(
                               padding: const EdgeInsets.all(6),
                               decoration: BoxDecoration(
-                                color: Colors.white.withOpacity(0.25),
+                                color: Colors.white.withValues(alpha: 0.25),
                                 shape: BoxShape.circle,
                               ),
                               child: const FaIcon(
@@ -536,7 +497,7 @@ class _SmartPlaylistCard extends StatelessWidget {
                           Text(
                             subtitle,
                             style: AppTextStyles.bodyMedium(
-                              color: Colors.white.withOpacity(0.85),
+                              color: Colors.white.withValues(alpha: 0.85),
                             ).copyWith(fontWeight: FontWeight.w600),
                           ),
                         ],
@@ -600,7 +561,7 @@ class _UserPlaylistCard extends StatelessWidget {
                       right: 8,
                       child: ClipOval(
                         child: Material(
-                          color: Colors.black.withOpacity(0.4),
+                          color: Colors.black.withValues(alpha: 0.4),
                           child: InkWell(
                             onTap: onEllipsisTap,
                             child: const Padding(
@@ -677,7 +638,7 @@ class _UserPlaylistCard extends StatelessWidget {
         return Image.file(
           file,
           fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) => _placeholder(),
+          errorBuilder: (_, _, _) => _placeholder(),
         );
       }
     }
@@ -706,7 +667,7 @@ class _UserPlaylistCard extends StatelessWidget {
 
   Widget _placeholder() {
     return Container(
-      color: AppColorsLight.primary.withOpacity(0.35),
+      color: AppColorsLight.primary.withValues(alpha: 0.35),
       child: const Center(
         child: FaIcon(
           FontAwesomeIcons.music,
@@ -792,7 +753,7 @@ class _CreatePlaylistBottomSheetState extends State<_CreatePlaylistBottomSheet> 
                 width: 100,
                 height: 100,
                 decoration: BoxDecoration(
-                  color: isDark ? Colors.white.withOpacity(0.05) : Colors.black.withOpacity(0.03),
+                  color: isDark ? Colors.white.withValues(alpha: 0.05) : Colors.black.withValues(alpha: 0.03),
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(
                     color: isDark ? Colors.white12 : Colors.black12,

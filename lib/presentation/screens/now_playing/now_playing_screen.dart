@@ -400,7 +400,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> with Ticker
                 // Favorite button
                 AnimatedBuilder(
                   animation: _heartController,
-                  builder: (_, __) {
+                  builder: (_, _) {
                     final scale = 1.0 + _heartController.value * 0.3;
                     return GestureDetector(
                       onTap: () {
@@ -526,7 +526,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> with Ticker
       PageRouteBuilder<void>(
         opaque: false,
         barrierDismissible: true,
-        barrierColor: Colors.black.withOpacity(0.4),
+        barrierColor: Colors.black.withValues(alpha: 0.4),
         pageBuilder: (context, animation, secondaryAnimation) => BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
           child: _QueuePage(playerState: playerState, ref: ref),
@@ -635,14 +635,14 @@ class _AlbumArtCardState extends State<AlbumArtCard> with SingleTickerProviderSt
         return CachedNetworkImage(
           imageUrl: widget.artPath!,
           fit: BoxFit.cover,
-          placeholder: (_, __) => _placeholder(),
-          errorWidget: (_, __, ___) => _placeholder(),
+          placeholder: (_, _) => _placeholder(),
+          errorWidget: (_, _, _) => _placeholder(),
         );
       }
       return Image.file(
         File(widget.artPath!),
         fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => _placeholder(),
+        errorBuilder: (_, _, _) => _placeholder(),
       );
     }
     return _placeholder();
@@ -685,13 +685,13 @@ class _BlurredBackground extends StatelessWidget {
                 ? CachedNetworkImage(
                     imageUrl: artPath!,
                     fit: BoxFit.cover,
-                    placeholder: (_, __) => const SizedBox.shrink(),
-                    errorWidget: (_, __, ___) => const SizedBox.shrink(),
+                    placeholder: (_, _) => const SizedBox.shrink(),
+                    errorWidget: (_, _, _) => const SizedBox.shrink(),
                   )
                 : Image.file(
                     File(artPath!),
                     fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
                   ),
           ),
         // Gradient overlay
@@ -978,7 +978,7 @@ class _QueuePage extends StatelessWidget {
     final bgColor = isDark ? AppColorsDark.surface : AppColorsLight.surface;
     final queue = playerState.queue;
     final current = playerState.currentSong;
-    final borderCol = isDark ? Colors.white.withOpacity(0.1) : Colors.black.withOpacity(0.05);
+    final borderCol = isDark ? Colors.white.withValues(alpha: 0.1) : Colors.black.withValues(alpha: 0.05);
 
     return Dismissible(
       key: const ValueKey('queue_page'),
@@ -1001,7 +1001,7 @@ class _QueuePage extends StatelessWidget {
             Container(
               height: MediaQuery.of(context).size.height * 0.85,
               decoration: BoxDecoration(
-                color: bgColor.withOpacity(0.9),
+                color: bgColor.withValues(alpha: 0.9),
                 borderRadius: const BorderRadius.vertical(
                   top: Radius.circular(AppDimensions.radiusBottomSheet),
                 ),

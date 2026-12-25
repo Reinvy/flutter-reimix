@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,7 +9,6 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
-import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_dimensions.dart';
 import '../../../core/constants/app_strings.dart';
 import '../../../core/constants/app_text_styles.dart';
@@ -199,13 +197,13 @@ class _FocusModeScreenState extends ConsumerState<FocusModeScreen> with TickerPr
                       ? CachedNetworkImage(
                           imageUrl: song.albumArtPath!,
                           fit: BoxFit.cover,
-                          placeholder: (_, __) => const SizedBox(),
-                          errorWidget: (_, __, ___) => const SizedBox(),
+                          placeholder: (_, _) => const SizedBox(),
+                          errorWidget: (_, _, _) => const SizedBox(),
                         )
                       : Image.file(
                           File(song.albumArtPath!),
                           fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => const SizedBox(),
+                          errorBuilder: (_, _, _) => const SizedBox(),
                         ),
                 ),
               ),
@@ -235,15 +233,15 @@ class _FocusModeScreenState extends ConsumerState<FocusModeScreen> with TickerPr
                               width: 160,
                               height: 160,
                               fit: BoxFit.cover,
-                              placeholder: (_, __) => _artPlaceholder(accent),
-                              errorWidget: (_, __, ___) => _artPlaceholder(accent),
+                              placeholder: (_, _) => _artPlaceholder(accent),
+                              errorWidget: (_, _, _) => _artPlaceholder(accent),
                             )
                           : Image.file(
                               File(song.albumArtPath!),
                               width: 160,
                               height: 160,
                               fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => _artPlaceholder(accent),
+                              errorBuilder: (_, _, _) => _artPlaceholder(accent),
                             ),
                     )
                   else
