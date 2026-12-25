@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-import '../../core/constants/app_colors.dart';
+
 import '../../core/constants/app_dimensions.dart';
 import '../../core/constants/app_text_styles.dart';
+import '../../core/theme/app_theme.dart';
 import 'glassmorphic_card.dart';
 
-/// A premium, glassmorphic dialog template for the Reimix app.
+/// A glassmorphic dialog template styled with Reimix 2.0 theme tokens.
 class ReimixDialog extends StatelessWidget {
   final String title;
   final FaIconData? icon;
@@ -24,15 +25,15 @@ class ReimixDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final textColor = isDark ? AppColorsDark.onBackground : AppColorsLight.onBackground;
-    final activeAccent = accentColor ?? Theme.of(context).colorScheme.primary;
+    final colors = ReimixThemeColors.of(context);
+    final activeAccent = accentColor ?? colors.accent;
 
     return Dialog(
       backgroundColor: Colors.transparent,
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
       child: GlassmorphicCard(
         borderRadius: 24,
+        blurSigma: 20,
         padding: const EdgeInsets.all(AppDimensions.sp20),
         child: Material(
           color: Colors.transparent,
@@ -40,7 +41,6 @@ class ReimixDialog extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Header
               Row(
                 children: [
                   if (icon != null) ...[
@@ -48,15 +48,11 @@ class ReimixDialog extends StatelessWidget {
                       width: 40,
                       height: 40,
                       decoration: BoxDecoration(
-                        color: activeAccent.withValues(alpha: 0.15),
+                        color: activeAccent.withValues(alpha: 0.16),
                         shape: BoxShape.circle,
                       ),
                       child: Center(
-                        child: FaIcon(
-                          icon,
-                          color: activeAccent,
-                          size: 16,
-                        ),
+                        child: FaIcon(icon, color: activeAccent, size: 16),
                       ),
                     ),
                     const SizedBox(width: AppDimensions.sp12),
@@ -64,7 +60,7 @@ class ReimixDialog extends StatelessWidget {
                   Expanded(
                     child: Text(
                       title,
-                      style: AppTextStyles.titleLarge(color: textColor).copyWith(
+                      style: AppTextStyles.titleLarge(color: colors.textPrimary).copyWith(
                         fontWeight: FontWeight.w800,
                       ),
                     ),
@@ -73,7 +69,7 @@ class ReimixDialog extends StatelessWidget {
               ),
               if (body != null) ...[
                 const SizedBox(height: AppDimensions.sp16),
-                body!,
+                Flexible(child: body!),
               ],
               if (actions != null && actions!.isNotEmpty) ...[
                 const SizedBox(height: AppDimensions.sp20),
@@ -90,7 +86,7 @@ class ReimixDialog extends StatelessWidget {
   }
 }
 
-/// A premium, custom-styled list item for lists of options inside [ReimixDialog].
+/// Custom-styled list item for options inside [ReimixDialog] or sheets.
 class ReimixDialogMenuItem extends StatelessWidget {
   final FaIconData icon;
   final String label;
@@ -111,36 +107,31 @@ class ReimixDialogMenuItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final defaultTextColor = isDark ? AppColorsDark.onBackground : AppColorsLight.onBackground;
-    final activeTextColor = textColor ?? defaultTextColor;
-    final activeIconColor = iconColor ?? (isDark ? AppColorsDark.accent : AppColorsLight.accent);
+    final colors = ReimixThemeColors.of(context);
+    final activeTextColor = textColor ?? colors.textPrimary;
+    final activeIconColor = iconColor ?? colors.accent;
 
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 2),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isDark ? Colors.white.withValues(alpha: 0.04) : Colors.black.withValues(alpha: 0.02),
-          width: 1,
-        ),
+        border: Border.all(color: colors.divider.withValues(alpha: 0.5), width: 0.8),
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(14),
         child: InkWell(
           onTap: onTap,
-          splashColor: activeIconColor.withValues(alpha: 0.1),
-          highlightColor: activeIconColor.withValues(alpha: 0.05),
+          splashColor: activeIconColor.withValues(alpha: 0.12),
+          highlightColor: activeIconColor.withValues(alpha: 0.06),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             child: Row(
               children: [
-                FaIcon(
-                  icon,
-                  color: activeIconColor,
-                  size: 14,
+                SizedBox(
+                  width: 22,
+                  child: Center(child: FaIcon(icon, color: activeIconColor, size: 15)),
                 ),
-                const SizedBox(width: 14),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     label,

@@ -1,11 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/mood_theme.dart';
-import 'di_providers.dart';
+import 'settings_provider.dart';
 
 /// Controls the currently selected mood.
 ///
-/// Persists the active mood via [SettingsRepository] so it survives restarts.
+/// Persists the active mood through [settingsProvider] so it survives restarts.
 class MoodNotifier extends Notifier<MoodType> {
   final MoodType? _initialOverride;
 
@@ -14,8 +14,8 @@ class MoodNotifier extends Notifier<MoodType> {
   @override
   MoodType build() {
     if (_initialOverride != null) return _initialOverride;
-    final settings = ref.read(settingsRepositoryProvider).getSettings();
-    return _fromString(settings.activeMood);
+    final moodName = ref.watch(settingsProvider.select((s) => s.activeMood));
+    return _fromString(moodName);
   }
 
   static MoodType _fromString(String s) {
@@ -24,9 +24,7 @@ class MoodNotifier extends Notifier<MoodType> {
 
   void setMood(MoodType mood) {
     state = mood;
-    try {
-      ref.read(settingsRepositoryProvider).updateSettings((s) => s.copyWith(activeMood: mood.name));
-    } catch (_) {}
+    ref.read(settingsProvider.notifier).update((s) => s.copyWith(activeMood: mood.name));
   }
 
   /// Sets the mood without persisting. Used in tests.

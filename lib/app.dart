@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'core/l10n/app_localizations.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
-import 'core/theme/mood_theme.dart';
+import 'presentation/providers/locale_provider.dart';
 import 'presentation/providers/mood_provider.dart';
 import 'presentation/providers/theme_provider.dart';
 
@@ -13,29 +16,28 @@ class ReimixApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final themeMode = ref.watch(themeProvider);
     final mood = ref.watch(moodProvider);
-    final moodColors = MoodTheme.of(mood);
+    final locale = ref.watch(localeProvider);
 
-    final lightTheme = AppTheme.light.copyWith(
-      scaffoldBackgroundColor: moodColors.lightBackground,
-      colorScheme: AppTheme.light.colorScheme.copyWith(tertiary: moodColors.accent),
-    );
-    final darkTheme = AppTheme.dark.copyWith(
-      scaffoldBackgroundColor: moodColors.darkBackground,
-      colorScheme: AppTheme.dark.colorScheme.copyWith(tertiary: moodColors.accent),
-    );
+    final lightTheme = AppTheme.buildTheme(Brightness.light, mood);
+    final darkTheme = AppTheme.buildTheme(Brightness.dark, mood);
 
-    return AnimatedTheme(
-      data: themeMode == ThemeMode.dark ? darkTheme : lightTheme,
-      duration: const Duration(milliseconds: 600),
-      curve: Curves.easeInOut,
-      child: MaterialApp.router(
-        title: 'Reimix',
-        debugShowCheckedModeBanner: false,
-        theme: lightTheme,
-        darkTheme: darkTheme,
-        themeMode: themeMode,
-        routerConfig: appRouter,
-      ),
+    return MaterialApp.router(
+      title: 'Reimix',
+      debugShowCheckedModeBanner: false,
+      theme: lightTheme,
+      darkTheme: darkTheme,
+      themeMode: themeMode,
+      themeAnimationDuration: const Duration(milliseconds: 450),
+      themeAnimationCurve: Curves.easeInOutCubic,
+      locale: locale,
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      routerConfig: appRouter,
     );
   }
 }

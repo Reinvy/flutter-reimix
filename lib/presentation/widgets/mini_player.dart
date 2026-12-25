@@ -1,92 +1,164 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:go_router/go_router.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 
-import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_dimensions.dart';
 import '../../core/constants/app_text_styles.dart';
+import '../../core/l10n/app_localizations.dart';
 import '../../core/router/app_router.dart';
+import '../../core/theme/app_theme.dart';
 import '../providers/player_provider.dart';
 import 'glassmorphic_card.dart';
+import 'marquee_text.dart';
+import 'song_artwork.dart';
 
-/// Persistent mini player shown above the bottom navigation bar.
+/// Morphing floating MiniPlayer above the bottom nav bar.
 ///
-/// Hides itself when no song is active. Tap → opens Now Playing screen.
-/// Horizontal swipe to dismiss (velocity > 300 px/s) → stops playback.
+/// Uses granular Riverpod `select()` so playback position updates only rebuild
+/// the thin glowing progress track at the bottom.
 class MiniPlayer extends ConsumerWidget {
   const MiniPlayer({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final playerState = ref.watch(playerProvider);
-    final song = playerState.currentSong;
-
+    final song = ref.watch(playerProvider.select((s) => s.currentSong));
     if (song == null) return const SizedBox.shrink();
+
+    final isPlaying = ref.watch(playerProvider.select((s) => s.isPlaying));
+    final isLoading = ref.watch(playerProvider.select((s) => s.isLoading));
+    final colors = ReimixThemeColors.of(context);
+    final l10n = context.l10n;
 
     return RepaintBoundary(
       child: GestureDetector(
         onTap: () => context.push(AppRoutes.nowPlaying),
         onHorizontalDragEnd: (details) {
-          if ((details.primaryVelocity?.abs() ?? 0) > 300) {
-            ref.read(playerProvider.notifier).stop();
+          final v = details.primaryVelocity ?? 0;
+          if (v < -300) {
+            ref.read(playerProvider.notifier).skipToNext();
+          } else if (v > 300) {
+            ref.read(playerProvider.notifier).skipToPrevious();
           }
         },
         child: Container(
-          height: AppDimensions.miniPlayerHeight,
-          margin: const EdgeInsets.symmetric(
-            horizontal: AppDimensions.screenPaddingH,
+          height: 68,
+          margin: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(22),
+            boxShadow: [
+              BoxShadow(
+                color: colors.cardShadow,
+                blurRadius: 20,
+                offset: const Offset(0, 8),
+              ),
+            ],
           ),
           child: GlassmorphicCard(
-            borderRadius: AppDimensions.radiusMiniPlayer,
-            padding: const EdgeInsets.symmetric(horizontal: AppDimensions.sp12),
-            child: Row(
+            borderRadius: 22,
+            blurSigma: 16,
+            padding: EdgeInsets.zero,
+            child: Stack(
               children: [
-                // Album art
-                _MiniArt(artPath: song.albumArtPath),
-                const SizedBox(width: AppDimensions.sp12),
-                // Title + artist
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Row(
                     children: [
-                      Text(
-                        song.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTextStyles.titleMedium(),
+                      SongArtwork.fromSong(
+                        song,
+                        size: 46,
+                        borderRadius: 13,
+                        accentColor: colors.accent,
+                        heroTag: 'now_playing_art',
                       ),
-                      Text(
-                        song.artist ?? 'Unknown Artist',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTextStyles.labelSmall(),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            MarqueeText(
+                              song.title,
+                              style: AppTextStyles.titleMedium(color: colors.textPrimary).copyWith(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 14,
+                              ),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              song.artist ?? l10n.unknownArtist,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTextStyles.labelSmall(color: colors.textSecondary),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (isLoading)
+                        SizedBox(
+                          width: 38,
+                          height: 38,
+                          child: Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: colors.accent,
+                            ),
+                          ),
+                        )
+                      else
+                        Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: colors.accent,
+                            shape: BoxShape.circle,
+                          ),
+                          child: IconButton(
+                            padding: EdgeInsets.zero,
+                            icon: FaIcon(
+                              isPlaying ? FontAwesomeIcons.pause : FontAwesomeIcons.play,
+                              size: 14,
+                              color: Colors.white,
+                            ),
+                            onPressed: () {
+                              if (isPlaying) {
+                                ref.read(playerProvider.notifier).pause();
+                              } else {
+                                ref.read(playerProvider.notifier).resume();
+                              }
+                            },
+                          ),
+                        ),
+                      IconButton(
+                        icon: FaIcon(
+                          FontAwesomeIcons.forwardStep,
+                          size: 15,
+                          color: colors.textPrimary,
+                        ),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                        onPressed: () => ref.read(playerProvider.notifier).skipToNext(),
+                      ),
+                      IconButton(
+                        icon: FaIcon(
+                          FontAwesomeIcons.xmark,
+                          size: 13,
+                          color: colors.textSecondary,
+                        ),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                        onPressed: () => ref.read(playerProvider.notifier).stop(),
                       ),
                     ],
                   ),
                 ),
-                // Play / pause
-                _PlayPauseButton(
-                  isPlaying: playerState.isPlaying,
-                  isLoading: playerState.isLoading,
-                  onTap: () {
-                    if (playerState.isPlaying) {
-                      ref.read(playerProvider.notifier).pause();
-                    } else {
-                      ref.read(playerProvider.notifier).resume();
-                    }
-                  },
-                ),
-                // Skip next
-                IconButton(
-                  icon: const FaIcon(FontAwesomeIcons.forwardStep),
-                  iconSize: 18,
-                  color: AppColorsLight.onPrimary,
-                  onPressed: () => ref.read(playerProvider.notifier).skipToNext(),
+                // Thin glowing progress track
+                Positioned(
+                  left: 14,
+                  right: 14,
+                  bottom: 0,
+                  child: _MiniProgressBar(totalMs: song.durationMs),
                 ),
               ],
             ),
@@ -97,77 +169,38 @@ class MiniPlayer extends ConsumerWidget {
   }
 }
 
-// ── Mini art thumbnail ────────────────────────────────────────────────────────
-
-class _MiniArt extends StatelessWidget {
-  final String? artPath;
-
-  const _MiniArt({this.artPath});
+class _MiniProgressBar extends ConsumerWidget {
+  final int totalMs;
+  const _MiniProgressBar({required this.totalMs});
 
   @override
-  Widget build(BuildContext context) {
-    const size = AppDimensions.albumArtMiniPlayerSize;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(AppDimensions.sp8),
-      child: SizedBox(width: size, height: size, child: _buildImage()),
-    );
-  }
+  Widget build(BuildContext context, WidgetRef ref) {
+    final pos = ref.watch(playerProvider.select((s) => s.position));
+    final colors = ReimixThemeColors.of(context);
+    final progress = totalMs > 0 ? (pos.inMilliseconds / totalMs).clamp(0.0, 1.0) : 0.0;
 
-  Widget _buildImage() {
-    if (artPath != null && artPath!.isNotEmpty) {
-      if (artPath!.startsWith('http')) {
-        return CachedNetworkImage(
-          imageUrl: artPath!,
-          fit: BoxFit.cover,
-          placeholder: (_, _) => _placeholder(),
-          errorWidget: (_, _, _) => _placeholder(),
-        );
-      }
-      return Image.file(
-        File(artPath!),
-        fit: BoxFit.cover,
-        errorBuilder: (_, _, _) => _placeholder(),
-      );
-    }
-    return _placeholder();
-  }
-
-  Widget _placeholder() {
     return Container(
-      color: AppColorsLight.primary,
-      child: const Center(
-        child: FaIcon(FontAwesomeIcons.music, color: AppColorsLight.accent, size: 18),
+      height: 2.8,
+      decoration: BoxDecoration(
+        color: colors.divider.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(2),
       ),
-    );
-  }
-}
-
-// ── Play / Pause button with loading indicator ────────────────────────────────
-
-class _PlayPauseButton extends StatelessWidget {
-  final bool isPlaying;
-  final bool isLoading;
-  final VoidCallback onTap;
-
-  const _PlayPauseButton({required this.isPlaying, required this.isLoading, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    if (isLoading) {
-      return const SizedBox(
-        width: 40,
-        height: 40,
-        child: Padding(
-          padding: EdgeInsets.all(10),
-          child: CircularProgressIndicator(strokeWidth: 2, color: AppColorsLight.accent),
+      child: FractionallySizedBox(
+        alignment: Alignment.centerLeft,
+        widthFactor: progress,
+        child: Container(
+          decoration: BoxDecoration(
+            color: colors.accent,
+            borderRadius: BorderRadius.circular(2),
+            boxShadow: [
+              BoxShadow(
+                color: colors.accent.withValues(alpha: 0.6),
+                blurRadius: 6,
+              ),
+            ],
+          ),
         ),
-      );
-    }
-    return IconButton(
-      icon: FaIcon(isPlaying ? FontAwesomeIcons.pause : FontAwesomeIcons.play),
-      iconSize: 18,
-      color: AppColorsLight.accent,
-      onPressed: onTap,
+      ),
     );
   }
 }

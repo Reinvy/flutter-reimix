@@ -2,19 +2,22 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
-import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_dimensions.dart';
+import '../../core/theme/app_theme.dart';
 
-/// A frosted-glass card using backdrop blur and a semi-transparent pink tint.
+/// Mood-aware frosted-glass surface backed by [ReimixThemeColors].
 ///
-/// Wrap any [child] content to give it a glassmorphic appearance consistent
-/// with the cherry-blossom design system.
+/// Set [enableBlur] to `false` inside dense scrolling lists to maintain 60/120fps.
 class GlassmorphicCard extends StatelessWidget {
   final Widget child;
   final double? width;
   final double? height;
   final double borderRadius;
   final EdgeInsetsGeometry? padding;
+  final Color? color;
+  final Color? borderColor;
+  final bool enableBlur;
+  final double blurSigma;
 
   const GlassmorphicCard({
     super.key,
@@ -23,37 +26,38 @@ class GlassmorphicCard extends StatelessWidget {
     this.height,
     this.borderRadius = AppDimensions.radiusCard,
     this.padding,
+    this.color,
+    this.borderColor,
+    this.enableBlur = true,
+    this.blurSigma = AppDimensions.blurGlassCard,
   });
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final overlayColor = isDark
-        ? AppColorsDark.primary.withAlpha(180)
-        : AppColorsLight.primary.withAlpha(200);
-    final borderColor = isDark
-        ? AppColorsLight.divider.withAlpha(40)
-        : AppColorsLight.divider.withAlpha(128);
+    final ext = ReimixThemeColors.of(context);
+    final fill = color ?? ext.glassFill;
+    final border = borderColor ?? ext.glassBorder;
+
+    final box = Container(
+      width: width,
+      height: height,
+      padding: padding,
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: BorderRadius.circular(borderRadius),
+        border: Border.all(color: border, width: 0.8),
+      ),
+      child: child,
+    );
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(borderRadius),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(
-          sigmaX: AppDimensions.blurGlassCard,
-          sigmaY: AppDimensions.blurGlassCard,
-        ),
-        child: Container(
-          width: width,
-          height: height,
-          decoration: BoxDecoration(
-            color: overlayColor,
-            borderRadius: BorderRadius.circular(borderRadius),
-            border: Border.all(color: borderColor, width: 0.5),
-          ),
-          padding: padding,
-          child: child,
-        ),
-      ),
+      child: enableBlur
+          ? BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+              child: box,
+            )
+          : box,
     );
   }
 }

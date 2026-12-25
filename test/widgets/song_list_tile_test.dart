@@ -55,7 +55,7 @@ void main() {
       var tapped = false;
       await tester.pumpWidget(_wrap(SongListTile(song: song1, onTap: () => tapped = true)));
 
-      await tester.tap(find.byType(InkWell));
+      await tester.tap(find.text(song1.title));
       expect(tapped, isTrue);
     });
 

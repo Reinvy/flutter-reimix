@@ -1,98 +1,109 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-import 'package:shimmer/shimmer.dart';
 
-import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_text_styles.dart';
+import '../../core/l10n/app_localizations.dart';
+import '../../core/theme/app_theme.dart';
 import '../../domain/entities/album.dart';
 import 'glassmorphic_card.dart';
+import 'song_artwork.dart';
 
-/// A square card representing a music album.
-///
-/// Shown in the Albums tab grid. Displays album art,
-/// album name, and artist name with a glassmorphic background.
+/// Modern album sleeve card with unified [SongArtwork], count pill, and
+/// optional quick-play action button.
 class AlbumCard extends StatelessWidget {
   final Album album;
+  final int? mediaStoreId;
   final VoidCallback? onTap;
+  final VoidCallback? onQuickPlay;
 
-  const AlbumCard({super.key, required this.album, this.onTap});
+  const AlbumCard({
+    super.key,
+    required this.album,
+    this.mediaStoreId,
+    this.onTap,
+    this.onQuickPlay,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final subtextColor = isDark ? AppColorsDark.subtext : AppColorsLight.subtext;
-    final textColor = isDark ? AppColorsDark.onBackground : AppColorsLight.onBackground;
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
 
     return GestureDetector(
       onTap: onTap,
       child: GlassmorphicCard(
         borderRadius: 20,
+        enableBlur: false,
         padding: const EdgeInsets.all(10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Art square
             Expanded(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: _buildArt(),
-                ),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  SongArtwork(
+                    artPath: album.artPath,
+                    mediaStoreId: mediaStoreId,
+                    borderRadius: 14,
+                    fallbackIcon: FontAwesomeIcons.compactDisc,
+                    accentColor: colors.accent,
+                  ),
+                  Positioned(
+                    top: 8,
+                    left: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.55),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        '${album.songCount}',
+                        style: AppTextStyles.numeric(fontSize: 10.5, color: Colors.white),
+                      ),
+                    ),
+                  ),
+                  if (onQuickPlay != null)
+                    Positioned(
+                      right: 8,
+                      bottom: 8,
+                      child: Material(
+                        color: colors.accent,
+                        shape: const CircleBorder(),
+                        elevation: 2,
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: onQuickPlay,
+                          child: const Padding(
+                            padding: EdgeInsets.all(9),
+                            child: FaIcon(FontAwesomeIcons.play, size: 10, color: Colors.white),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
             const SizedBox(height: 10),
-            // Album name
             Text(
               album.name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: AppTextStyles.titleMedium(color: textColor).copyWith(
+              style: AppTextStyles.titleMedium(color: colors.textPrimary).copyWith(
                 fontWeight: FontWeight.w800,
                 fontSize: 14,
               ),
             ),
             const SizedBox(height: 2),
-            // Artist
             Text(
-              album.artist ?? 'Unknown Artist',
+              album.artist ?? l10n.unknownArtist,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: AppTextStyles.labelSmall(color: subtextColor).copyWith(
-                fontWeight: FontWeight.w600,
-              ),
+              style: AppTextStyles.labelSmall(color: colors.textSecondary),
             ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildArt() {
-    if (album.artPath != null && album.artPath!.isNotEmpty) {
-      return Image.file(
-        File(album.artPath!),
-        fit: BoxFit.cover,
-        errorBuilder: (_, _, _) => _shimmerOrPlaceholder(false),
-      );
-    }
-    return _shimmerOrPlaceholder(true);
-  }
-
-  Widget _shimmerOrPlaceholder(bool useShimmer) {
-    if (useShimmer) {
-      return Shimmer.fromColors(
-        baseColor: AppColorsLight.primary.withAlpha(100),
-        highlightColor: AppColorsLight.secondary.withAlpha(100),
-        child: Container(color: AppColorsLight.primary),
-      );
-    }
-    return Container(
-      color: AppColorsLight.primary.withAlpha(60),
-      child: const Center(
-        child: FaIcon(FontAwesomeIcons.compactDisc, color: AppColorsLight.accent, size: 40),
       ),
     );
   }

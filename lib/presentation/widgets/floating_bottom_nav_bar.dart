@@ -1,102 +1,137 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+
 import '../../core/constants/app_dimensions.dart';
 import '../../core/constants/app_text_styles.dart';
+import '../../core/l10n/app_localizations.dart';
+import '../../core/theme/app_theme.dart';
 import 'glassmorphic_card.dart';
 
+/// Sleek floating capsule bottom navigation bar with active glow capsule,
+/// localized labels/tooltips, and haptic selection feedback.
 class FloatingBottomNavBar extends StatelessWidget {
   final int selectedIndex;
   final ValueChanged<int> onTap;
 
-  const FloatingBottomNavBar({super.key, required this.selectedIndex, required this.onTap});
+  const FloatingBottomNavBar({
+    super.key,
+    required this.selectedIndex,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accentColor = Theme.of(context).colorScheme.tertiary;
-    final unselectedColor = isDark
-        ? const Color(0xFFC49EAA)
-        : const Color(0xFFA07080); // match subtext
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
 
     final items = [
       (
         inactiveIcon: FontAwesomeIcons.house,
         activeIcon: FontAwesomeIcons.solidHouse,
-        label: 'Home',
+        label: l10n.navHome,
       ),
-      (inactiveIcon: FontAwesomeIcons.music, activeIcon: FontAwesomeIcons.music, label: 'Library'),
-      (inactiveIcon: FontAwesomeIcons.list, activeIcon: FontAwesomeIcons.list, label: 'Playlists'),
-      (inactiveIcon: FontAwesomeIcons.earthAmericas, activeIcon: FontAwesomeIcons.earthAmericas, label: 'Online'),
+      (
+        inactiveIcon: FontAwesomeIcons.music,
+        activeIcon: FontAwesomeIcons.music,
+        label: l10n.navLibrary,
+      ),
+      (
+        inactiveIcon: FontAwesomeIcons.listUl,
+        activeIcon: FontAwesomeIcons.listUl,
+        label: l10n.navPlaylists,
+      ),
+      (
+        inactiveIcon: FontAwesomeIcons.earthAmericas,
+        activeIcon: FontAwesomeIcons.earthAmericas,
+        label: l10n.navOnline,
+      ),
       (
         inactiveIcon: FontAwesomeIcons.magnifyingGlass,
         activeIcon: FontAwesomeIcons.magnifyingGlass,
-        label: 'Search',
+        label: l10n.navSearch,
       ),
     ];
 
     return Container(
-      height: 64,
-      margin: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH, vertical: 16),
+      height: 66,
+      margin: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH, vertical: 14),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(26),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.14),
+            blurRadius: 24,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
       child: GlassmorphicCard(
-        borderRadius: 24,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        borderRadius: 26,
+        blurSigma: 18,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final double width = constraints.maxWidth;
-            final double itemWidth = width / items.length;
-
+            final itemWidth = constraints.maxWidth / items.length;
             return Stack(
               children: [
-                // Sliding Active Indicator Capsule
                 AnimatedPositioned(
-                  duration: const Duration(milliseconds: 300),
-                  curve: Curves.easeInOutCubic,
-                  left: selectedIndex * itemWidth + 6,
-                  width: itemWidth - 12,
-                  top: 10,
-                  bottom: 10,
+                  duration: const Duration(milliseconds: 280),
+                  curve: Curves.easeOutCubic,
+                  left: selectedIndex * itemWidth + 5,
+                  width: itemWidth - 10,
+                  top: 8,
+                  bottom: 8,
                   child: Container(
                     decoration: BoxDecoration(
-                      color: accentColor.withAlpha(50),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: accentColor.withAlpha(80), width: 1),
+                      color: colors.accent.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: colors.accent.withValues(alpha: 0.35),
+                        width: 1,
+                      ),
                     ),
                   ),
                 ),
-                // Tab Buttons
                 Row(
                   children: List.generate(items.length, (index) {
                     final item = items[index];
                     final isSelected = selectedIndex == index;
+                    final fg = isSelected ? colors.accent : colors.textSecondary;
 
                     return Expanded(
-                      child: GestureDetector(
-                        onTap: () => onTap(index),
-                        behavior: HitTestBehavior.opaque,
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            AnimatedScale(
-                              duration: const Duration(milliseconds: 200),
-                              scale: isSelected ? 1.15 : 1.0,
-                              child: FaIcon(
-                                isSelected ? item.activeIcon : item.inactiveIcon,
-                                color: isSelected ? accentColor : unselectedColor,
-                                size: 18,
+                      child: Tooltip(
+                        message: item.label,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            onTap(index);
+                          },
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              AnimatedScale(
+                                duration: const Duration(milliseconds: 180),
+                                scale: isSelected ? 1.12 : 1.0,
+                                child: FaIcon(
+                                  isSelected ? item.activeIcon : item.inactiveIcon,
+                                  color: fg,
+                                  size: 17,
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              item.label,
-                              style:
-                                  AppTextStyles.labelSmall(
-                                    color: isSelected ? accentColor : unselectedColor,
-                                  ).copyWith(
-                                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                                    fontSize: 10,
-                                  ),
-                            ),
-                          ],
+                              const SizedBox(height: 4),
+                              Text(
+                                item.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTextStyles.labelSmall(color: fg).copyWith(
+                                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                                  fontSize: 10,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     );
