@@ -8,7 +8,6 @@ import '../../core/l10n/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/mood_theme.dart';
 import '../../domain/entities/song.dart';
-import '../providers/di_providers.dart';
 import '../providers/library_provider.dart';
 import 'reimix_bottom_sheet.dart';
 import 'reimix_snackbar.dart';

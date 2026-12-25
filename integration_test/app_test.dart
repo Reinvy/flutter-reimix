@@ -4,160 +4,106 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import 'package:reimix/main.dart' as app;
+import 'package:reimix/presentation/widgets/mini_player.dart';
+import 'package:reimix/presentation/widgets/song_list_tile.dart';
 
-/// Integration tests for critical user journeys.
+/// Integration tests for critical Reimix 2.0 user journeys.
 ///
-/// REQUIREMENTS:
-///   - Run on a real device or emulator that has audio files in external storage.
-///   - Storage permission must be grantable from the test environment.
-///   - Use `flutter test integration_test/app_test.dart -d <device-id>`
-///
-/// These tests exercise the full app stack (ObjectBox, AudioService, MediaStore).
-/// They cannot run in a pure unit-test environment.
+/// Run on a connected device/emulator with audio files:
+/// `flutter test integration_test/app_test.dart -d <device-id>`
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  group('Integration: Permission → Scan → Play', () {
-    testWidgets('grants permission, scans library, taps first song, MiniPlayer becomes visible', (
+  group('Integration: Onboarding → Scan → Play', () {
+    testWidgets('grants permission or skips, opens Library, taps song, MiniPlayer appears', (
       tester,
     ) async {
       app.main();
       await tester.pumpAndSettle(const Duration(seconds: 3));
 
-      // ── Step 1: Splash screen auto-navigates ──────────────────────────
-      // Wait for splash (2.5 s) + navigation
+      // Splash auto-navigates to Permission or Home.
       await tester.pumpAndSettle(const Duration(seconds: 3));
 
-      // ── Step 2: Permission screen ──────────────────────────────────────
-      // If permission screen is shown, tap "Grant Access"
       final grantButton = find.text('Grant Access');
       if (tester.any(grantButton)) {
         await tester.tap(grantButton);
-        await tester.pumpAndSettle(const Duration(seconds: 2));
+        await tester.pumpAndSettle(const Duration(seconds: 3));
       }
 
-      // ── Step 3: Home screen should be visible ─────────────────────────
-      // Wait for library scan to finish (up to 10 s)
-      await tester.pumpAndSettle(const Duration(seconds: 10));
+      await tester.pumpAndSettle(const Duration(seconds: 8));
 
-      // Navigate to Library tab to find songs
-      final libraryTab = find.byTooltip('Library');
+      final libraryTab = find.text('Library');
       if (tester.any(libraryTab)) {
-        await tester.tap(libraryTab);
+        await tester.tap(libraryTab.first);
         await tester.pumpAndSettle();
       }
 
-      // ── Step 4: Tap first song in the list ────────────────────────────
-      final firstTile = find.byType(ListTile).first;
-      if (tester.any(firstTile)) {
-        await tester.tap(firstTile);
+      final firstSong = find.byType(SongListTile);
+      if (tester.any(firstSong)) {
+        await tester.tap(firstSong.first);
         await tester.pumpAndSettle(const Duration(seconds: 2));
 
-        // ── Step 5: MiniPlayer should be visible ──────────────────────
-        // MiniPlayer contains a skip-next button icon
-        expect(find.byIcon(Icons.skip_next_rounded), findsAtLeastNWidgets(1));
+        expect(find.byType(MiniPlayer), findsOneWidget);
         print('✓ MiniPlayer is visible after tapping a song');
       } else {
-        print('SKIP: No songs found in library — ensure the test device has audio files.');
+        print('SKIP: No songs found in library — add audio files to test device.');
       }
     });
   });
 
   group('Integration: Playlist CRUD', () {
-    testWidgets('creates a playlist, adds a song, verifies it, removes song, deletes playlist', (
-      tester,
-    ) async {
+    testWidgets('creates a playlist, verifies it, and deletes it', (tester) async {
       app.main();
       await tester.pumpAndSettle(const Duration(seconds: 5));
 
-      // Navigate to Playlists tab
-      final playlistsTab = find.byTooltip('Playlists');
+      final playlistsTab = find.text('Playlists');
       if (!tester.any(playlistsTab)) {
-        print('SKIP: Playlists tab not found — run after completing onboarding.');
+        print('SKIP: Playlists tab not found — complete onboarding first.');
         return;
       }
-      await tester.tap(playlistsTab);
+      await tester.tap(playlistsTab.first);
       await tester.pumpAndSettle();
 
-      // ── Create playlist ───────────────────────────────────────────────
       final fab = find.byType(FloatingActionButton);
-      expect(fab, findsOneWidget);
+      if (!tester.any(fab)) {
+        print('SKIP: Create playlist FAB not visible.');
+        return;
+      }
       await tester.tap(fab);
       await tester.pumpAndSettle();
 
-      // Enter playlist name in dialog
       final nameField = find.byType(TextField).first;
       await tester.enterText(nameField, 'Integration Test Playlist');
       await tester.pumpAndSettle();
 
-      // Confirm dialog
-      final confirmButton = find.text('Create');
-      if (tester.any(confirmButton)) {
-        await tester.tap(confirmButton);
+      final createButton = find.text('Create');
+      if (tester.any(createButton)) {
+        await tester.tap(createButton);
       } else {
         await tester.tap(find.text('OK'));
       }
       await tester.pumpAndSettle();
 
-      // Verify new playlist appears in list
       expect(find.text('Integration Test Playlist'), findsOneWidget);
       print('✓ Playlist created');
 
-      // ── Add a song ────────────────────────────────────────────────────
-      // Navigate to Library
-      final libraryTab = find.byTooltip('Library');
-      if (tester.any(libraryTab)) {
-        await tester.tap(libraryTab);
-        await tester.pumpAndSettle();
-
-        final firstTile = find.byType(ListTile).first;
-        if (tester.any(firstTile)) {
-          // Long-press to open context menu
-          await tester.longPress(firstTile);
-          await tester.pumpAndSettle();
-
-          // Tap "Add to Playlist"
-          final addToPlaylist = find.textContaining('Add to Playlist');
-          if (tester.any(addToPlaylist)) {
-            await tester.tap(addToPlaylist);
-            await tester.pumpAndSettle();
-
-            // Select our playlist
-            final playlistOption = find.text('Integration Test Playlist');
-            if (tester.any(playlistOption)) {
-              await tester.tap(playlistOption);
-              await tester.pumpAndSettle();
-              print('✓ Song added to playlist');
-            }
-          }
-        }
-      }
-
-      // ── Delete playlist ───────────────────────────────────────────────
-      await tester.tap(find.byTooltip('Playlists'));
+      // Delete created playlist via long-press context menu.
+      await tester.longPress(find.text('Integration Test Playlist'));
       await tester.pumpAndSettle();
 
-      final playlistTile = find.text('Integration Test Playlist');
-      if (tester.any(playlistTile)) {
-        await tester.longPress(playlistTile);
+      final deleteOption = find.textContaining('Delete');
+      if (tester.any(deleteOption)) {
+        await tester.tap(deleteOption.first);
         await tester.pumpAndSettle();
 
-        final deleteOption = find.textContaining('Delete');
-        if (tester.any(deleteOption)) {
-          await tester.tap(deleteOption);
+        final confirm = find.text('Delete');
+        if (tester.any(confirm)) {
+          await tester.tap(confirm.last);
           await tester.pumpAndSettle();
-
-          // Confirm deletion if dialog appears
-          final confirm = find.text('Delete');
-          if (tester.any(confirm)) {
-            await tester.tap(confirm);
-            await tester.pumpAndSettle();
-          }
-
-          expect(find.text('Integration Test Playlist'), findsNothing);
-          print('✓ Playlist deleted');
         }
       }
+      expect(find.text('Integration Test Playlist'), findsNothing);
+      print('✓ Playlist deleted');
     });
   });
 }

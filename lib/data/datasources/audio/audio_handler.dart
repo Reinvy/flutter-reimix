@@ -64,10 +64,9 @@ class ReimixAudioHandler extends BaseAudioHandler with SeekHandler {
   Stream<int?> get bitrateStream => _bitrateSubject.stream;
 
   ReimixAudioHandler({
-    SettingsRepository? settingsRepository,
+    this._settingsRepository,
     YoutubeDatasource? youtubeDatasource,
-  }) : _settingsRepository = settingsRepository,
-       _youtubeDatasource = youtubeDatasource ?? YoutubeDatasource() {
+  }) : _youtubeDatasource = youtubeDatasource ?? YoutubeDatasource() {
     if (Platform.isAndroid) {
       final eq = AndroidEqualizer();
       final loudness = AndroidLoudnessEnhancer();

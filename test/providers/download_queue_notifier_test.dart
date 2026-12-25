@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -97,6 +99,95 @@ void main() {
 
       expect(notifier.isQueued('vid4'), isTrue);
       expect(notifier.isQueued('vid1'), isFalse);
+    });
+
+    test('duplicate download returns false and cancel removes task', () async {
+      final container = makeContainer();
+      addTearDown(container.dispose);
+
+      final notifier = container.read(downloadQueueProvider.notifier);
+      final s1 = fakeSong(id: -101, filePath: 'youtube://dup1');
+
+      expect(await notifier.download(s1), isTrue);
+      expect(await notifier.download(s1), isFalse);
+
+      notifier.cancel('dup1');
+      expect(container.read(downloadQueueProvider).containsKey('dup1'), isFalse);
+      expect(container.read(downloadTasksProvider).containsKey('dup1'), isFalse);
+    });
+
+    test('completion marks task completed and clearCompleted removes it', () async {
+      final completer = Completer<void>();
+      when(
+        () => mockOnlineRepo.downloadSong(
+          any(),
+          cancelToken: any(named: 'cancelToken'),
+          onProgress: any(named: 'onProgress'),
+        ),
+      ).thenAnswer((_) async {
+        await completer.future;
+        return song1;
+      });
+
+      final container = makeContainer();
+      addTearDown(container.dispose);
+
+      final notifier = container.read(downloadQueueProvider.notifier);
+      final s1 = fakeSong(id: -201, filePath: 'youtube://done1');
+
+      await notifier.download(s1);
+      expect(
+        container.read(downloadTasksProvider)['done1']?.status,
+        DownloadTaskStatus.downloading,
+      );
+
+      completer.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(
+        container.read(downloadTasksProvider)['done1']?.status,
+        DownloadTaskStatus.completed,
+      );
+      expect(notifier.isCompleted('done1'), isTrue);
+
+      notifier.clearCompleted();
+      expect(container.read(downloadTasksProvider).containsKey('done1'), isFalse);
+    });
+
+    test('failure marks task failed and retry re-enqueues it', () async {
+      var attempts = 0;
+      when(
+        () => mockOnlineRepo.downloadSong(
+          any(),
+          cancelToken: any(named: 'cancelToken'),
+          onProgress: any(named: 'onProgress'),
+        ),
+      ).thenAnswer((_) async {
+        attempts++;
+        if (attempts == 1) throw Exception('Network drop');
+        return song1;
+      });
+
+      final container = makeContainer();
+      addTearDown(container.dispose);
+
+      final notifier = container.read(downloadQueueProvider.notifier);
+      final s1 = fakeSong(id: -301, filePath: 'youtube://fail1');
+
+      await notifier.download(s1);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(notifier.isFailed('fail1'), isTrue);
+      expect(
+        container.read(downloadTasksProvider)['fail1']?.errorMessage,
+        contains('Network drop'),
+      );
+
+      notifier.retry('fail1');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(attempts, 2);
+      expect(notifier.isCompleted('fail1'), isTrue);
     });
   });
 }

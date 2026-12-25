@@ -4,16 +4,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:rxdart/rxdart.dart';
 
+import 'package:reimix/domain/entities/app_settings_entity.dart';
 import 'package:reimix/domain/entities/song.dart';
+import 'package:reimix/presentation/providers/di_providers.dart';
 import 'package:reimix/presentation/providers/player_provider.dart';
 
 import '../helpers/mock_repositories.dart';
 import '../helpers/test_fixtures.dart';
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
-/// Builds a [ProviderContainer] with all streams pre-stubbed on [mock].
-ProviderContainer _makeContainer(MockReimixAudioHandler mock) {
+ProviderContainer _makeContainer(
+  MockReimixAudioHandler mock, {
+  MockSongRepository? songRepo,
+  MockSettingsRepository? settingsRepo,
+}) {
   final playbackSubject = BehaviorSubject<PlaybackState>.seeded(PlaybackState());
 
   when(() => mock.positionStream).thenAnswer((_) => const Stream.empty());
@@ -25,11 +28,19 @@ ProviderContainer _makeContainer(MockReimixAudioHandler mock) {
   when(() => mock.currentBitrate).thenReturn(null);
   when(() => mock.currentIndex).thenReturn(0);
 
-  return ProviderContainer(overrides: [audioHandlerProvider.overrideWithValue(mock)]);
+  return ProviderContainer(
+    overrides: [
+      audioHandlerProvider.overrideWithValue(mock),
+      if (songRepo != null) songRepositoryProvider.overrideWithValue(songRepo),
+      if (settingsRepo != null) settingsRepositoryProvider.overrideWithValue(settingsRepo),
+    ],
+  );
 }
 
 void main() {
   late MockReimixAudioHandler mockHandler;
+  late MockSongRepository mockSongRepo;
+  late MockSettingsRepository mockSettingsRepo;
   late ProviderContainer container;
 
   setUpAll(() {
@@ -37,11 +48,22 @@ void main() {
     registerFallbackValue(<Song>[]);
     registerFallbackValue(Duration.zero);
     registerFallbackValue(AudioServiceShuffleMode.none);
+    registerFallbackValue(const AppSettingsEntity());
   });
 
   setUp(() {
     mockHandler = MockReimixAudioHandler();
-    container = _makeContainer(mockHandler);
+    mockSongRepo = MockSongRepository();
+    mockSettingsRepo = MockSettingsRepository();
+    when(() => mockSettingsRepo.getSettings()).thenReturn(const AppSettingsEntity());
+    when(() => mockSettingsRepo.saveSettings(any())).thenReturn(null);
+    when(() => mockSongRepo.getAllSongs()).thenAnswer((_) async => [song1, song2]);
+    when(() => mockSongRepo.watchAllSongs()).thenAnswer((_) => const Stream.empty());
+    container = _makeContainer(
+      mockHandler,
+      songRepo: mockSongRepo,
+      settingsRepo: mockSettingsRepo,
+    );
   });
 
   tearDown(() {
@@ -60,6 +82,8 @@ void main() {
       expect(state.shuffleMode, ShuffleMode.off);
       expect(state.repeatMode, RepeatMode.off);
       expect(state.volume, 1.0);
+      expect(state.pitch, 1.0);
+      expect(state.hasAbLoop, isFalse);
     });
   });
 
@@ -84,13 +108,14 @@ void main() {
     });
 
     test('sets isLoading to true while handler call is in flight', () async {
-      // Capture state during flight
       PlayerState? stateBeforeHandler;
       when(
         () => mockHandler.playFromSong(
           any(),
           queue: any(named: 'queue'),
           queueIndex: any(named: 'queueIndex'),
+          initialPosition: any(named: 'initialPosition'),
+          autoPlay: any(named: 'autoPlay'),
         ),
       ).thenAnswer((_) async {
         stateBeforeHandler = container.read(playerProvider);
@@ -139,87 +164,127 @@ void main() {
     });
   });
 
-  group('PlayerProvider.toggleShuffle', () {
+  group('PlayerProvider.toggleShuffle & skipToNext', () {
     setUp(() {
       when(() => mockHandler.setShuffleMode(any())).thenAnswer((_) async {});
-    });
-
-    test('toggles shuffleMode from off → on', () async {
-      await container.read(playerProvider.notifier).toggleShuffle();
-
-      expect(container.read(playerProvider).shuffleMode, ShuffleMode.on);
-    });
-
-    test('toggles shuffleMode from on → off', () async {
-      // First toggle: off → on
-      await container.read(playerProvider.notifier).toggleShuffle();
-      // Second toggle: on → off
-      await container.read(playerProvider.notifier).toggleShuffle();
-
-      expect(container.read(playerProvider).shuffleMode, ShuffleMode.off);
-    });
-  });
-
-  group('PlayerProvider.skipToNext', () {
-    setUp(() {
       when(() => mockHandler.skipToNext()).thenAnswer((_) async {});
       when(() => mockHandler.currentSong).thenReturn(song2);
     });
 
-    test('updates currentSong from handler after skip', () async {
-      await container.read(playerProvider.notifier).skipToNext();
+    test('toggles shuffleMode off -> on -> off', () async {
+      await container.read(playerProvider.notifier).toggleShuffle();
+      expect(container.read(playerProvider).shuffleMode, ShuffleMode.on);
 
+      await container.read(playerProvider.notifier).toggleShuffle();
+      expect(container.read(playerProvider).shuffleMode, ShuffleMode.off);
+    });
+
+    test('updates currentSong from handler after skipToNext', () async {
+      await container.read(playerProvider.notifier).skipToNext();
       expect(container.read(playerProvider).currentSong, equals(song2));
     });
   });
 
-  group('PlayerProvider – new features', () {
+  group('PlayerProvider – Reimix 2.0 controls, queue, A-B loop & favorites', () {
     setUp(() {
+      when(
+        () => mockHandler.playFromSong(
+          any(),
+          queue: any(named: 'queue'),
+          queueIndex: any(named: 'queueIndex'),
+          initialPosition: any(named: 'initialPosition'),
+          autoPlay: any(named: 'autoPlay'),
+        ),
+      ).thenAnswer((_) async {});
       when(() => mockHandler.setVolume(any())).thenAnswer((_) async {});
       when(() => mockHandler.setSpeed(any())).thenAnswer((_) async {});
+      when(() => mockHandler.setPitch(any())).thenAnswer((_) async {});
+      when(() => mockHandler.insertNext(any())).thenAnswer((_) async {});
+      when(() => mockHandler.enqueue(any())).thenAnswer((_) async {});
+      when(() => mockHandler.moveQueueItem(any(), any())).thenAnswer((_) async {});
       when(() => mockHandler.removeQueueItemAt(any())).thenAnswer((_) async {});
+      when(() => mockHandler.clearQueue()).thenAnswer((_) async {});
       when(() => mockHandler.currentSong).thenReturn(song1);
-      when(() => mockHandler.currentQueue).thenReturn([song1]);
+      when(() => mockHandler.currentQueue).thenReturn([song1, song2]);
     });
 
-    test('setVolume updates volume state and invokes handler', () async {
+    test('setVolume, setSpeed, and setPitch clamp & forward to handler', () async {
       await container.read(playerProvider.notifier).setVolume(0.5);
-
-      expect(container.read(playerProvider).volume, equals(0.5));
-      verify(() => mockHandler.setVolume(0.5)).called(1);
-    });
-
-    test('setSpeed updates speed state and invokes handler', () async {
       await container.read(playerProvider.notifier).setSpeed(1.5);
+      await container.read(playerProvider.notifier).setPitch(1.25);
 
-      expect(container.read(playerProvider).speed, equals(1.5));
+      final s = container.read(playerProvider);
+      expect(s.volume, 0.5);
+      expect(s.speed, 1.5);
+      expect(s.pitch, 1.25);
+      verify(() => mockHandler.setVolume(0.5)).called(1);
       verify(() => mockHandler.setSpeed(1.5)).called(1);
+      verify(() => mockHandler.setPitch(1.25)).called(1);
     });
 
-    test('removeFromQueue invokes handler and updates state queue', () async {
-      await container.read(playerProvider.notifier).removeFromQueue(0);
+    test('playNext, addToQueue, reorderQueue, removeFromQueue, clearQueue', () async {
+      final notifier = container.read(playerProvider.notifier);
+      await notifier.play(song1, queue: [song1]);
 
+      await notifier.playNext(song2);
+      verify(() => mockHandler.insertNext(song2)).called(1);
+
+      await notifier.addToQueue(song3);
+      verify(() => mockHandler.enqueue(song3)).called(1);
+
+      await notifier.reorderQueue(1, 0);
+      verify(() => mockHandler.moveQueueItem(1, 0)).called(1);
+
+      await notifier.removeFromQueue(0);
       verify(() => mockHandler.removeQueueItemAt(0)).called(1);
+
+      await notifier.clearQueue();
+      verify(() => mockHandler.clearQueue()).called(1);
+      expect(container.read(playerProvider).currentSong, isNull);
+      expect(container.read(playerProvider).queue, isEmpty);
     });
 
-    test('sleep timer ticks down and pauses playback', () async {
-      container.read(playerProvider.notifier).startSleepTimer(const Duration(seconds: 2));
-      expect(container.read(playerProvider).sleepTimeLeft, equals(const Duration(seconds: 2)));
+    test('A-B loop validates B > A and clears cleanly', () {
+      final notifier = container.read(playerProvider.notifier);
 
-      container.read(playerProvider.notifier).cancelSleepTimer();
-      expect(container.read(playerProvider).sleepTimeLeft, isNull);
+      notifier.setLoopPointA(const Duration(seconds: 10));
+      // Invalid B <= A ignored
+      notifier.setLoopPointB(const Duration(seconds: 8));
+      expect(container.read(playerProvider).hasAbLoop, isFalse);
+
+      notifier.setLoopPointB(const Duration(seconds: 25));
+      expect(container.read(playerProvider).hasAbLoop, isTrue);
+      expect(container.read(playerProvider).loopPointA, const Duration(seconds: 10));
+      expect(container.read(playerProvider).loopPointB, const Duration(seconds: 25));
+
+      notifier.clearAbLoop();
+      expect(container.read(playerProvider).hasAbLoop, isFalse);
     });
 
-    test('sleep timer fades out volume and clean up', () async {
-      when(() => mockHandler.setVolume(any())).thenAnswer((_) async {});
-      
+    test('toggleFavorite upserts online song before toggling favorite', () async {
+      final online = fakeSong(id: -5, filePath: 'youtube://xyz', title: 'Stream Track');
+      final persisted = online.copyWith(id: 99);
+      final favorited = persisted.copyWith(isFavorite: true);
+
+      when(() => mockHandler.currentSong).thenReturn(online);
+      when(() => mockSongRepo.upsertSong(online)).thenAnswer((_) async => persisted);
+      when(() => mockSongRepo.toggleFavorite(99)).thenAnswer((_) async => favorited);
+
+      final notifier = container.read(playerProvider.notifier);
+      await notifier.play(online);
+      await notifier.toggleFavorite(online);
+
+      verify(() => mockSongRepo.upsertSong(online)).called(1);
+      verify(() => mockSongRepo.toggleFavorite(99)).called(1);
+      expect(container.read(playerProvider).currentSong?.isFavorite, isTrue);
+    });
+
+    test('sleep timer ticks down, fades volume, and cancels cleanly', () async {
       await container.read(playerProvider.notifier).setVolume(0.8);
       container.read(playerProvider.notifier).startSleepTimer(const Duration(seconds: 10));
-      
-      // Wait for the first periodic tick (1 second) to trigger volume fade
-      await Future.delayed(const Duration(milliseconds: 1100));
+      expect(container.read(playerProvider).sleepTimeLeft, equals(const Duration(seconds: 10)));
 
-      // Should calculate and set a faded volume (0.8 * (9/10) = 0.72)
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
       verify(() => mockHandler.setVolume(any())).called(2);
 
       container.read(playerProvider.notifier).cancelSleepTimer();

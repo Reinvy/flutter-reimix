@@ -86,8 +86,7 @@ class _QueueSheetBody extends ConsumerWidget {
                 : ReorderableListView.builder(
                     padding: const EdgeInsets.symmetric(vertical: 6),
                     itemCount: queue.length,
-                    onReorder: (oldIndex, newIndex) {
-                      if (newIndex > oldIndex) newIndex -= 1;
+                    onReorderItem: (oldIndex, newIndex) {
                       ref.read(playerProvider.notifier).reorderQueue(oldIndex, newIndex);
                     },
                     itemBuilder: (context, i) {

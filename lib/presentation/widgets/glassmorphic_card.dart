@@ -47,7 +47,7 @@ class GlassmorphicCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(borderRadius),
         border: Border.all(color: border, width: 0.8),
       ),
-      child: child,
+      child: Material(type: MaterialType.transparency, child: child),
     );
 
     return ClipRRect(

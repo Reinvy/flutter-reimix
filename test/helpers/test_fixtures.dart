@@ -1,3 +1,4 @@
+import 'package:reimix/core/theme/mood_theme.dart';
 import 'package:reimix/domain/entities/playlist.dart';
 import 'package:reimix/domain/entities/song.dart';
 
@@ -20,6 +21,9 @@ Song fakeSong({
   DateTime? lastPlayedAt,
   int totalListenedMs = 0,
   DateTime? dateAdded,
+  int? mediaStoreId,
+  List<MoodType> moodTags = const [],
+  bool hasCustomMetadata = false,
 }) {
   return Song(
     id: id,
@@ -37,6 +41,9 @@ Song fakeSong({
     lastPlayedAt: lastPlayedAt,
     totalListenedMs: totalListenedMs,
     dateAdded: dateAdded ?? DateTime(2024, 1, 1),
+    mediaStoreId: mediaStoreId,
+    moodTags: moodTags,
+    hasCustomMetadata: hasCustomMetadata,
   );
 }
 
