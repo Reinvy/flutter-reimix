@@ -1,18 +1,21 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:go_router/go_router.dart';
 
-import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_dimensions.dart';
 import '../../../core/constants/app_text_styles.dart';
-import '../../../domain/entities/album.dart';
-import '../../../domain/entities/artist.dart';
-import '../../../domain/entities/playlist.dart';
-import '../../../domain/entities/song.dart';
+import '../../../core/l10n/app_localizations.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/mood_theme.dart';
+import '../../providers/mood_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/search_provider.dart';
+import '../../widgets/ambient_mood_background.dart';
+import '../../widgets/glassmorphic_card.dart';
+import '../../widgets/reimix_empty_state.dart';
+import '../../widgets/reimix_section_header.dart';
+import '../../widgets/song_artwork.dart';
 import '../../widgets/song_list_tile.dart';
 
 class SearchScreen extends ConsumerStatefulWidget {
@@ -23,126 +26,308 @@ class SearchScreen extends ConsumerStatefulWidget {
 }
 
 class _SearchScreenState extends ConsumerState<SearchScreen> {
-  late final TextEditingController _ctrl;
-  late final FocusNode _focus;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = TextEditingController();
-    _focus = FocusNode();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
-  }
+  final _ctrl = TextEditingController();
 
   @override
   void dispose() {
     _ctrl.dispose();
-    _focus.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bgColor = isDark ? AppColorsDark.background : AppColorsLight.background;
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
+    final mood = ref.watch(moodProvider);
     final searchState = ref.watch(searchProvider);
     final resultsAsync = ref.watch(searchResultsProvider);
-    final query = searchState.query.trim();
+    final hasSong = ref.watch(playerProvider.select((s) => s.currentSong != null));
+    final currentSongId = ref.watch(playerProvider.select((s) => s.currentSong?.id));
+    final query = searchState.rawQuery.trim();
 
     return Scaffold(
-      backgroundColor: bgColor,
-      body: SafeArea(
-        child: Column(
-          children: [
-            // ── Search bar ──────────────────────────────────────────────────
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppDimensions.screenPaddingH,
-                AppDimensions.sp16,
-                AppDimensions.screenPaddingH,
-                AppDimensions.sp8,
-              ),
-              child: TextField(
-                controller: _ctrl,
-                focusNode: _focus,
-                decoration: InputDecoration(
-                  hintText: 'Songs, albums, artists…',
-                  prefixIcon: const Center(
-                    widthFactor: 1,
-                    heightFactor: 1,
-                    child: FaIcon(FontAwesomeIcons.magnifyingGlass, size: 16),
-                  ),
-                  suffixIcon: query.isNotEmpty
-                      ? IconButton(
-                          icon: const FaIcon(FontAwesomeIcons.xmark, size: 16),
-                          onPressed: () {
-                            _ctrl.clear();
-                            ref.read(searchProvider.notifier).setQuery('');
-                          },
-                        )
-                      : null,
-                  filled: true,
-                  fillColor: isDark ? AppColorsDark.surface : AppColorsLight.surface,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(AppDimensions.radiusCard),
-                    borderSide: BorderSide.none,
+      body: AmbientMoodBackground(
+        mood: mood,
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              // Search Bar
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppDimensions.screenPaddingH,
+                  AppDimensions.sp16,
+                  AppDimensions.screenPaddingH,
+                  AppDimensions.sp8,
+                ),
+                child: GlassmorphicCard(
+                  borderRadius: 18,
+                  enableBlur: false,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: TextField(
+                    controller: _ctrl,
+                    style: AppTextStyles.bodyMedium(color: colors.textPrimary),
+                    decoration: InputDecoration(
+                      border: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 14),
+                      hintText: l10n.searchHint,
+                      hintStyle: AppTextStyles.bodyMedium(color: colors.textSecondary),
+                      icon: FaIcon(
+                        FontAwesomeIcons.magnifyingGlass,
+                        size: 15,
+                        color: colors.textSecondary,
+                      ),
+                      suffixIcon: query.isNotEmpty
+                          ? IconButton(
+                              icon: FaIcon(
+                                FontAwesomeIcons.xmark,
+                                size: 15,
+                                color: colors.textSecondary,
+                              ),
+                              onPressed: () {
+                                _ctrl.clear();
+                                ref.read(searchProvider.notifier).setQuery('');
+                              },
+                            )
+                          : null,
+                    ),
+                    textInputAction: TextInputAction.search,
+                    onChanged: (q) => ref.read(searchProvider.notifier).setQuery(q),
+                    onSubmitted: (q) => ref.read(searchProvider.notifier).commitSearch(q),
                   ),
                 ),
-                onChanged: (q) {
-                  ref.read(searchProvider.notifier).setQuery(q);
-                },
-                onSubmitted: (q) {
-                  ref.read(searchProvider.notifier).commitSearch(q);
-                },
-                textInputAction: TextInputAction.search,
               ),
-            ),
 
-            // ── Body ────────────────────────────────────────────────────────
-            Expanded(
-              child: query.isEmpty
-                  ? _RecentSearches(
-                      recents: searchState.recentSearches,
-                      onSelect: (q) {
-                        _ctrl.text = q;
-                        ref.read(searchProvider.notifier).selectRecent(q);
-                      },
-                      onRemove: (q) => ref.read(searchProvider.notifier).removeRecent(q),
-                      onClearAll: () => ref.read(searchProvider.notifier).clearRecents(),
-                    )
-                  : resultsAsync.when(
-                      loading: () => const Center(child: CircularProgressIndicator()),
-                      error: (e, _) => Center(child: Text('Error: $e')),
-                      data: (results) {
-                        if (results.isEmpty) {
-                          return _NoResults(query: query);
-                        }
-                        return _ResultsList(
-                          results: results,
-                          onSongTap: (s) {
-                            ref.read(searchProvider.notifier).commitSearch(query);
-                            ref.read(playerProvider.notifier).play(s);
-                          },
-                        );
-                      },
-                    ),
-            ),
-          ],
+              // Category Filter Chips
+              if (query.isNotEmpty)
+                SizedBox(
+                  height: 44,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
+                    children: [
+                      _CategoryChip(SearchCategory.all, l10n.allCategory),
+                      _CategoryChip(SearchCategory.songs, l10n.songs),
+                      _CategoryChip(SearchCategory.albums, l10n.albums),
+                      _CategoryChip(SearchCategory.artists, l10n.artists),
+                      _CategoryChip(SearchCategory.playlists, l10n.playlists),
+                      _CategoryChip(SearchCategory.moods, l10n.moodTags),
+                    ],
+                  ),
+                ),
+
+              // Body
+              Expanded(
+                child: query.isEmpty
+                    ? _RecentSearchesView(
+                        recents: searchState.recentSearches,
+                        onSelect: (q) {
+                          _ctrl.text = q;
+                          ref.read(searchProvider.notifier).selectRecent(q);
+                        },
+                        onRemove: (q) => ref.read(searchProvider.notifier).removeRecent(q),
+                        onClearAll: () => ref.read(searchProvider.notifier).clearRecents(),
+                      )
+                    : resultsAsync.when(
+                        loading: () => const Center(child: CircularProgressIndicator()),
+                        error: (e, _) => ReimixEmptyState(icon: FontAwesomeIcons.circleExclamation, title: '$e'),
+                        data: (results) {
+                          if (results.isEmpty) {
+                            return ReimixEmptyState(
+                              icon: FontAwesomeIcons.magnifyingGlass,
+                              title: l10n.noResultsFor(query),
+                              subtitle: l10n.tryDifferentKeyword,
+                            );
+                          }
+                          final cat = searchState.category;
+                          return ListView(
+                            padding: EdgeInsets.only(bottom: hasSong ? 186 : 112),
+                            children: [
+                              if ((cat == SearchCategory.all || cat == SearchCategory.moods) &&
+                                  results.moods.isNotEmpty) ...[
+                                ReimixSectionHeader(title: l10n.moodTags),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppDimensions.screenPaddingH,
+                                  ),
+                                  child: Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: results.moods.map((m) {
+                                      return ActionChip(
+                                        backgroundColor: MoodTheme.of(m).accent.withValues(alpha: 0.16),
+                                        label: Text(
+                                          l10n.moodMixTitle(m),
+                                          style: TextStyle(
+                                            color: MoodTheme.of(m).accent,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                        onPressed: () {
+                                          ref.read(moodProvider.notifier).setMood(m);
+                                          context.go('/playlists/smart/mood_${m.name}');
+                                        },
+                                      );
+                                    }).toList(),
+                                  ),
+                                ),
+                              ],
+                              if ((cat == SearchCategory.all || cat == SearchCategory.songs) &&
+                                  results.songs.isNotEmpty) ...[
+                                ReimixSectionHeader(title: '${l10n.songs} (${results.songs.length})'),
+                                ...List.generate(results.songs.length, (i) {
+                                  final s = results.songs[i];
+                                  return SongListTile(
+                                    song: s,
+                                    isPlaying: currentSongId == s.id,
+                                    onTap: () {
+                                      ref.read(searchProvider.notifier).commitSearch(query);
+                                      ref.read(playerProvider.notifier).play(
+                                        s,
+                                        queue: results.songs,
+                                        index: i,
+                                      );
+                                    },
+                                  );
+                                }),
+                              ],
+                              if ((cat == SearchCategory.all || cat == SearchCategory.albums) &&
+                                  results.albums.isNotEmpty) ...[
+                                ReimixSectionHeader(title: '${l10n.albums} (${results.albums.length})'),
+                                ...results.albums.map(
+                                  (a) => ListTile(
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: AppDimensions.screenPaddingH,
+                                    ),
+                                    leading: SongArtwork(
+                                      artPath: a.artPath,
+                                      size: 46,
+                                      borderRadius: 12,
+                                      fallbackIcon: FontAwesomeIcons.compactDisc,
+                                    ),
+                                    title: Text(a.name, style: AppTextStyles.titleMedium(color: colors.textPrimary)),
+                                    subtitle: Text(
+                                      '${a.artist ?? l10n.unknownArtist} • ${l10n.songsCount(a.songCount)}',
+                                      style: AppTextStyles.labelSmall(color: colors.textSecondary),
+                                    ),
+                                    trailing: FaIcon(FontAwesomeIcons.chevronRight, size: 12, color: colors.textSecondary),
+                                    onTap: () {
+                                      ref.read(searchProvider.notifier).commitSearch(query);
+                                      final encoded = Uri.encodeQueryComponent(a.name);
+                                      context.push('/library/detail/album?name=$encoded');
+                                    },
+                                  ),
+                                ),
+                              ],
+                              if ((cat == SearchCategory.all || cat == SearchCategory.artists) &&
+                                  results.artists.isNotEmpty) ...[
+                                ReimixSectionHeader(title: '${l10n.artists} (${results.artists.length})'),
+                                ...results.artists.map(
+                                  (a) => ListTile(
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: AppDimensions.screenPaddingH,
+                                    ),
+                                    leading: CircleAvatar(
+                                      backgroundColor: colors.accent.withValues(alpha: 0.16),
+                                      child: Text(
+                                        a.name.isNotEmpty ? a.name[0].toUpperCase() : '?',
+                                        style: TextStyle(color: colors.accent, fontWeight: FontWeight.w800),
+                                      ),
+                                    ),
+                                    title: Text(a.name, style: AppTextStyles.titleMedium(color: colors.textPrimary)),
+                                    subtitle: Text(
+                                      l10n.songsCount(a.songCount),
+                                      style: AppTextStyles.labelSmall(color: colors.textSecondary),
+                                    ),
+                                    trailing: FaIcon(FontAwesomeIcons.chevronRight, size: 12, color: colors.textSecondary),
+                                    onTap: () {
+                                      ref.read(searchProvider.notifier).commitSearch(query);
+                                      final encoded = Uri.encodeQueryComponent(a.name);
+                                      context.push('/library/detail/artist?name=$encoded');
+                                    },
+                                  ),
+                                ),
+                              ],
+                              if ((cat == SearchCategory.all || cat == SearchCategory.playlists) &&
+                                  results.playlists.isNotEmpty) ...[
+                                ReimixSectionHeader(
+                                  title: '${l10n.playlists} (${results.playlists.length})',
+                                ),
+                                ...results.playlists.map(
+                                  (p) => ListTile(
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: AppDimensions.screenPaddingH,
+                                    ),
+                                    leading: SongArtwork(
+                                      artPath: p.coverImagePath ?? p.songs.firstOrNull?.albumArtPath,
+                                      size: 46,
+                                      borderRadius: 12,
+                                      fallbackIcon: FontAwesomeIcons.listUl,
+                                    ),
+                                    title: Text(p.name, style: AppTextStyles.titleMedium(color: colors.textPrimary)),
+                                    subtitle: Text(
+                                      l10n.songsCount(p.songs.length),
+                                      style: AppTextStyles.labelSmall(color: colors.textSecondary),
+                                    ),
+                                    trailing: FaIcon(FontAwesomeIcons.chevronRight, size: 12, color: colors.textSecondary),
+                                    onTap: () {
+                                      ref.read(searchProvider.notifier).commitSearch(query);
+                                      context.go('/playlists/detail/${p.id}');
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ],
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-// ── Recent searches ───────────────────────────────────────────────────────────
+class _CategoryChip extends ConsumerWidget {
+  final SearchCategory category;
+  final String label;
+  const _CategoryChip(this.category, this.label);
 
-class _RecentSearches extends StatelessWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final active = ref.watch(searchProvider.select((s) => s.category == category));
+    final colors = ReimixThemeColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: ChoiceChip(
+        selected: active,
+        showCheckmark: false,
+        selectedColor: colors.accent,
+        backgroundColor: colors.glassFill,
+        side: BorderSide(color: active ? colors.accent : colors.glassBorder),
+        label: Text(
+          label,
+          style: TextStyle(
+            color: active ? Colors.white : colors.textPrimary,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        onSelected: (_) => ref.read(searchProvider.notifier).setCategory(category),
+      ),
+    );
+  }
+}
+
+class _RecentSearchesView extends StatelessWidget {
   final List<String> recents;
-  final void Function(String) onSelect;
-  final void Function(String) onRemove;
+  final ValueChanged<String> onSelect;
+  final ValueChanged<String> onRemove;
   final VoidCallback onClearAll;
 
-  const _RecentSearches({
+  const _RecentSearchesView({
     required this.recents,
     required this.onSelect,
     required this.onRemove,
@@ -151,19 +336,13 @@ class _RecentSearches extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final subtext = isDark ? AppColorsDark.subtext : AppColorsLight.subtext;
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
 
     if (recents.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            FaIcon(FontAwesomeIcons.magnifyingGlass, size: 64, color: subtext.withAlpha(100)),
-            const SizedBox(height: AppDimensions.sp12),
-            Text('Search your music', style: AppTextStyles.bodyMedium(color: subtext)),
-          ],
-        ),
+      return ReimixEmptyState(
+        icon: FontAwesomeIcons.magnifyingGlass,
+        title: l10n.searchMusicPrompt,
       );
     }
 
@@ -173,209 +352,30 @@ class _RecentSearches extends StatelessWidget {
         Row(
           children: [
             Expanded(
-              child: Text('Recent Searches', style: AppTextStyles.labelMedium(color: subtext)),
+              child: Text(
+                l10n.recentSearches,
+                style: AppTextStyles.labelMedium(color: colors.textSecondary),
+              ),
             ),
-            TextButton(onPressed: onClearAll, child: const Text('Clear all')),
+            TextButton(onPressed: onClearAll, child: Text(l10n.clearAll)),
           ],
         ),
-        const SizedBox(height: AppDimensions.sp8),
+        const SizedBox(height: 6),
         Wrap(
-          spacing: AppDimensions.sp8,
-          runSpacing: AppDimensions.sp8,
+          spacing: 8,
+          runSpacing: 8,
           children: recents
               .map(
                 (q) => InputChip(
                   label: Text(q),
                   onPressed: () => onSelect(q),
                   onDeleted: () => onRemove(q),
-                  deleteIcon: const FaIcon(FontAwesomeIcons.xmark, size: 12),
+                  deleteIcon: const FaIcon(FontAwesomeIcons.xmark, size: 11),
                 ),
               )
               .toList(),
         ),
-        const SizedBox(height: 180),
       ],
-    );
-  }
-}
-
-// ── No results ────────────────────────────────────────────────────────────────
-
-class _NoResults extends StatelessWidget {
-  final String query;
-  const _NoResults({required this.query});
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final subtext = isDark ? AppColorsDark.subtext : AppColorsLight.subtext;
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          FaIcon(FontAwesomeIcons.music, size: 64, color: subtext.withAlpha(100)),
-          const SizedBox(height: AppDimensions.sp12),
-          Text(
-            'No results for "$query"',
-            textAlign: TextAlign.center,
-            style: AppTextStyles.titleMedium(color: subtext),
-          ),
-          const SizedBox(height: AppDimensions.sp8),
-          Text('Try a different keyword.', style: AppTextStyles.bodyMedium(color: subtext)),
-        ],
-      ),
-    );
-  }
-}
-
-// ── Results list ──────────────────────────────────────────────────────────────
-
-class _ResultsList extends ConsumerWidget {
-  final SearchResults results;
-  final void Function(Song) onSongTap;
-
-  const _ResultsList({required this.results, required this.onSongTap});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final subtext = isDark ? AppColorsDark.subtext : AppColorsLight.subtext;
-
-    return ListView(
-      children: [
-        if (results.songs.isNotEmpty) ...[
-          _SectionHeader(title: 'Songs (${results.songs.length})', color: subtext),
-          ...results.songs.map((s) => SongListTile(song: s, onTap: () => onSongTap(s))),
-        ],
-        if (results.albums.isNotEmpty) ...[
-          _SectionHeader(title: 'Albums (${results.albums.length})', color: subtext),
-          ...results.albums.map((a) => _AlbumResultTile(album: a)),
-        ],
-        if (results.artists.isNotEmpty) ...[
-          _SectionHeader(title: 'Artists (${results.artists.length})', color: subtext),
-          ...results.artists.map((a) => _ArtistResultTile(artist: a)),
-        ],
-        if (results.playlists.isNotEmpty) ...[
-          _SectionHeader(title: 'Playlists (${results.playlists.length})', color: subtext),
-          ...results.playlists.map((p) => _PlaylistResultTile(playlist: p)),
-        ],
-        const SizedBox(height: 180),
-      ],
-    );
-  }
-}
-
-class _SectionHeader extends StatelessWidget {
-  final String title;
-  final Color color;
-  const _SectionHeader({required this.title, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppDimensions.screenPaddingH,
-        AppDimensions.sp16,
-        AppDimensions.screenPaddingH,
-        AppDimensions.sp4,
-      ),
-      child: Text(title, style: AppTextStyles.labelMedium(color: color)),
-    );
-  }
-}
-
-class _AlbumResultTile extends StatelessWidget {
-  final Album album;
-  const _AlbumResultTile({required this.album});
-
-  @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
-      leading: ClipRRect(
-        borderRadius: BorderRadius.circular(AppDimensions.sp8),
-        child: album.artPath != null
-            ? Image.file(
-                File(album.artPath!),
-                width: 44,
-                height: 44,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => _albumPlaceholder(),
-              )
-            : _albumPlaceholder(),
-      ),
-      title: Text(
-        album.name,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: AppTextStyles.titleMedium(),
-      ),
-      subtitle: Text(album.artist ?? 'Unknown Artist', style: AppTextStyles.bodyMedium()),
-    );
-  }
-
-  Widget _albumPlaceholder() => Container(
-    width: 44,
-    height: 44,
-    color: AppColorsLight.primary,
-    child: const Center(
-      child: FaIcon(FontAwesomeIcons.compactDisc, color: AppColorsLight.accent, size: 18),
-    ),
-  );
-}
-
-class _ArtistResultTile extends StatelessWidget {
-  final Artist artist;
-  const _ArtistResultTile({required this.artist});
-
-  @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
-      leading: CircleAvatar(
-        backgroundColor: AppColorsLight.primary,
-        child: Text(
-          artist.name.isNotEmpty ? artist.name[0].toUpperCase() : '?',
-          style: const TextStyle(color: AppColorsLight.accent, fontWeight: FontWeight.bold),
-        ),
-      ),
-      title: Text(
-        artist.name,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: AppTextStyles.titleMedium(),
-      ),
-      subtitle: Text('${artist.songCount} songs', style: AppTextStyles.bodyMedium()),
-    );
-  }
-}
-
-class _PlaylistResultTile extends StatelessWidget {
-  final Playlist playlist;
-  const _PlaylistResultTile({required this.playlist});
-
-  @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
-      leading: Container(
-        width: 44,
-        height: 44,
-        decoration: BoxDecoration(
-          color: AppColorsLight.primary,
-          borderRadius: BorderRadius.circular(AppDimensions.sp8),
-        ),
-        child: const Center(
-          child: FaIcon(FontAwesomeIcons.list, color: AppColorsLight.accent, size: 18),
-        ),
-      ),
-      title: Text(
-        playlist.name,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: AppTextStyles.titleMedium(),
-      ),
-      subtitle: Text('${playlist.songs.length} songs', style: AppTextStyles.bodyMedium()),
     );
   }
 }

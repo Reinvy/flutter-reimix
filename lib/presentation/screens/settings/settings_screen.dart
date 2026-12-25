@@ -1,21 +1,31 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
-import '../../widgets/reimix_dialog.dart';
-import '../../providers/error_log_provider.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:go_router/go_router.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
-import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_dimensions.dart';
-import '../../../core/constants/app_strings.dart';
 import '../../../core/constants/app_text_styles.dart';
+import '../../../core/l10n/app_localizations.dart';
+import '../../../core/router/app_router.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/mood_theme.dart';
 import '../../providers/di_providers.dart';
+import '../../providers/error_log_provider.dart';
+import '../../providers/library_provider.dart';
+import '../../providers/locale_provider.dart';
 import '../../providers/mood_provider.dart';
+import '../../providers/playlist_provider.dart';
+import '../../providers/settings_provider.dart';
 import '../../providers/theme_provider.dart';
+import '../../widgets/ambient_mood_background.dart';
 import '../../widgets/glassmorphic_card.dart';
+import '../../widgets/reimix_dialog.dart';
+import '../../widgets/reimix_section_header.dart';
+import '../../widgets/reimix_snackbar.dart';
+import '../now_playing/widgets/equalizer_sheet.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -27,590 +37,810 @@ class SettingsScreen extends ConsumerStatefulWidget {
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   String _version = '—';
   String _build = '—';
-  bool _audioFocusPause = true;
-  int _scanMinDuration = 30;
-  List<String> _excludedFolders = [];
-  String _streamingQuality = 'auto';
-  int _maxCacheSizeMb = 500;
-  String _cacheSizeStr = 'Calculating...';
+  int _cacheBytes = 0;
+  bool _cacheLoading = true;
+  bool _isScanning = false;
+  bool _isBackingUp = false;
 
   @override
   void initState() {
     super.initState();
     _loadPackageInfo();
-    _loadScanSettings();
-  }
-
-  void _loadScanSettings() {
-    final settings = ref.read(settingsRepositoryProvider).getSettings();
-    setState(() {
-      _scanMinDuration = settings.scanMinDurationSeconds;
-      _excludedFolders = List<String>.from(settings.excludedFolders);
-      _audioFocusPause = settings.audioFocusPause;
-      _streamingQuality = settings.streamingQuality;
-      _maxCacheSizeMb = settings.maxCacheSizeMb;
-    });
-    _calculateCacheSize();
-  }
-
-  Future<void> _calculateCacheSize() async {
-    try {
-      final docsDir = await getApplicationDocumentsDirectory();
-      final cacheDir = Directory('${docsDir.path}/yt_cache');
-      if (!await cacheDir.exists()) {
-        if (mounted) {
-          setState(() => _cacheSizeStr = '0.00 MB');
-        }
-        return;
-      }
-      final files = await cacheDir.list(recursive: true).toList();
-      int totalBytes = 0;
-      for (final file in files) {
-        if (file is File) {
-          totalBytes += await file.length();
-        }
-      }
-      final sizeMb = totalBytes / (1024 * 1024);
-      if (mounted) {
-        setState(() => _cacheSizeStr = '${sizeMb.toStringAsFixed(2)} MB');
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() => _cacheSizeStr = '0.00 MB');
-      }
-    }
-  }
-
-  Future<void> _clearCache() async {
-    try {
-      final docsDir = await getApplicationDocumentsDirectory();
-      final cacheDir = Directory('${docsDir.path}/yt_cache');
-      if (await cacheDir.exists()) {
-        await cacheDir.delete(recursive: true);
-      }
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Cache cleared successfully'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-        _calculateCacheSize();
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to clear cache: $e'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    }
-  }
-
-  void _saveStreamingQuality(String val) {
-    setState(() => _streamingQuality = val);
-    ref.read(settingsRepositoryProvider).updateSettings((s) => s.copyWith(streamingQuality: val));
-  }
-
-  void _saveMaxCacheSize(int val) {
-    setState(() => _maxCacheSizeMb = val);
-    ref.read(settingsRepositoryProvider).updateSettings((s) => s.copyWith(maxCacheSizeMb: val));
-  }
-
-  void _saveScanMinDuration(int value) {
-    setState(() => _scanMinDuration = value);
-    ref
-        .read(settingsRepositoryProvider)
-        .updateSettings((s) => s.copyWith(scanMinDurationSeconds: value));
-  }
-
-  void _addExcludedFolder(String path) {
-    if (path.trim().isEmpty) return;
-    setState(() {
-      if (!_excludedFolders.contains(path)) {
-        _excludedFolders.add(path);
-      }
-    });
-    ref
-        .read(settingsRepositoryProvider)
-        .updateSettings((s) => s.copyWith(excludedFolders: List<String>.from(_excludedFolders)));
-  }
-
-  void _removeExcludedFolder(String path) {
-    setState(() {
-      _excludedFolders.remove(path);
-    });
-    ref
-        .read(settingsRepositoryProvider)
-        .updateSettings((s) => s.copyWith(excludedFolders: List<String>.from(_excludedFolders)));
+    _loadCacheSize();
   }
 
   Future<void> _loadPackageInfo() async {
-    final info = await PackageInfo.fromPlatform();
-    if (mounted) {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      if (!mounted) return;
       setState(() {
         _version = info.version;
         _build = info.buildNumber;
       });
+    } catch (_) {}
+  }
+
+  Future<void> _loadCacheSize() async {
+    try {
+      final bytes = await ref.read(audioHandlerProvider).getCacheSizeBytes();
+      if (!mounted) return;
+      setState(() {
+        _cacheBytes = bytes;
+        _cacheLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _cacheBytes = 0;
+        _cacheLoading = false;
+      });
     }
   }
 
-  void _setAudioFocusPause(bool value) {
-    setState(() => _audioFocusPause = value);
-    ref.read(settingsRepositoryProvider).updateSettings((s) => s.copyWith(audioFocusPause: value));
+  Future<void> _clearAudioCache() async {
+    final l10n = context.l10n;
+    try {
+      await ref.read(audioHandlerProvider).clearAudioCache();
+      if (!mounted) return;
+      showReimixSnackBar(context, l10n.cacheCleared);
+      await _loadCacheSize();
+    } catch (e) {
+      if (!mounted) return;
+      showReimixSnackBar(context, '$e', isError: true);
+    }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bgColor = isDark ? AppColorsDark.background : AppColorsLight.background;
-    final textColor = isDark ? AppColorsDark.onBackground : AppColorsLight.onBackground;
-    final subtextColor = isDark ? AppColorsDark.subtext : AppColorsLight.subtext;
-    final surfaceColor = isDark ? AppColorsDark.surface : AppColorsLight.surface;
-    final accentColor = Theme.of(context).colorScheme.tertiary;
-    final themeMode = ref.watch(themeProvider);
-    final mood = ref.watch(moodProvider);
+  Future<void> _clearLyricsCache() async {
+    final l10n = context.l10n;
+    try {
+      await ref.read(lyricsRepositoryProvider).clearCache();
+      if (!mounted) return;
+      showReimixSnackBar(context, l10n.lyricsCacheCleared);
+    } catch (e) {
+      if (!mounted) return;
+      showReimixSnackBar(context, '$e', isError: true);
+    }
+  }
 
-    return Scaffold(
-      backgroundColor: bgColor,
-      appBar: AppBar(
-        backgroundColor: bgColor,
-        elevation: 0,
-        centerTitle: false,
-        title: Text(
-          AppStrings.settings,
-          style: AppTextStyles.headlineMedium(color: textColor).copyWith(
-            fontWeight: FontWeight.w800,
+  Future<void> _rescanLibrary() async {
+    final l10n = context.l10n;
+    setState(() => _isScanning = true);
+    await ref.read(libraryProvider.notifier).scan();
+    if (!mounted) return;
+    setState(() => _isScanning = false);
+    showReimixSnackBar(context, l10n.libraryScanned);
+  }
+
+  Future<void> _exportBackup() async {
+    setState(() => _isBackingUp = true);
+    try {
+      final json = await ref.read(backupRepositoryProvider).exportBackupJson();
+      await SharePlus.instance.share(
+        ShareParams(text: json, subject: 'Reimix Backup'),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showReimixSnackBar(context, '$e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isBackingUp = false);
+    }
+  }
+
+  void _showRestoreBackupDialog() {
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
+    final controller = TextEditingController();
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => ReimixDialog(
+        title: l10n.restoreBackup,
+        icon: FontAwesomeIcons.fileImport,
+        accentColor: colors.accent,
+        body: TextField(
+          controller: controller,
+          maxLines: 6,
+          style: AppTextStyles.bodySmall(color: colors.textPrimary)
+              .copyWith(fontFamily: 'monospace'),
+          decoration: InputDecoration(
+            hintText: l10n.restoreBackupHint,
+            hintStyle: AppTextStyles.bodySmall(color: colors.textSecondary),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
           ),
         ),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppDimensions.screenPaddingH,
-          vertical: AppDimensions.sp8,
-        ),
-        children: [
-          // ── Appearance Section ─────────────────────────────────────────
-          _SectionHeader(title: 'Appearance', textColor: subtextColor),
-          const SizedBox(height: AppDimensions.sp12),
-          GlassmorphicCard(
-            borderRadius: 24,
-            padding: EdgeInsets.zero,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Theme choice
-                Padding(
-                  padding: const EdgeInsets.all(16.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Theme',
-                        style: AppTextStyles.titleMedium(color: textColor).copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          _ThemeSelectionCard(
-                            isSelected: themeMode == ThemeMode.light,
-                            icon: FontAwesomeIcons.sun,
-                            label: 'Light',
-                            accentColor: accentColor,
-                            onTap: () => ref.read(themeProvider.notifier).setTheme(ThemeMode.light),
-                          ),
-                          const SizedBox(width: 10),
-                          _ThemeSelectionCard(
-                            isSelected: themeMode == ThemeMode.system,
-                            icon: FontAwesomeIcons.mobileScreen,
-                            label: 'System',
-                            accentColor: accentColor,
-                            onTap: () => ref.read(themeProvider.notifier).setTheme(ThemeMode.system),
-                          ),
-                          const SizedBox(width: 10),
-                          _ThemeSelectionCard(
-                            isSelected: themeMode == ThemeMode.dark,
-                            icon: FontAwesomeIcons.moon,
-                            label: 'Dark',
-                            accentColor: accentColor,
-                            onTap: () => ref.read(themeProvider.notifier).setTheme(ThemeMode.dark),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                const Divider(height: 1),
-                // Mood choice
-                Padding(
-                  padding: const EdgeInsets.all(16.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        AppStrings.defaultMood,
-                        style: AppTextStyles.titleMedium(color: textColor).copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: MoodType.values.map((m) {
-                          return _MoodCapsuleButton(
-                            mood: m,
-                            isSelected: mood == m,
-                            accentColor: accentColor,
-                            label: _moodLabel(m),
-                            onTap: () => ref.read(moodProvider.notifier).setMood(m),
-                          );
-                        }).toList(),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(l10n.cancel, style: TextStyle(color: colors.textSecondary)),
           ),
-          const SizedBox(height: AppDimensions.sp24),
-
-          // ── Playback Section ───────────────────────────────────────────
-          _SectionHeader(title: 'Playback', textColor: subtextColor),
-          const SizedBox(height: AppDimensions.sp12),
-          GlassmorphicCard(
-            borderRadius: 24,
-            padding: EdgeInsets.zero,
-            child: _SettingsTile(
-              icon: FontAwesomeIcons.music,
-              iconBgColor: accentColor.withValues(alpha: 0.12),
-              iconColor: accentColor,
-              title: AppStrings.audioFocusBehavior,
-              subtitle: 'Pause music when other apps take focus',
-              trailing: Switch.adaptive(
-                value: _audioFocusPause,
-                activeColor: accentColor,
-                onChanged: _setAudioFocusPause,
-              ),
+          FilledButton(
+            onPressed: () async {
+              final raw = controller.text.trim();
+              if (raw.isEmpty) return;
+              Navigator.pop(ctx);
+              try {
+                await ref.read(backupRepositoryProvider).importBackupJson(raw);
+                if (!mounted) return;
+                ref.read(settingsProvider.notifier).refreshFromStorage();
+                ref.invalidate(libraryProvider);
+                ref.invalidate(playlistProvider);
+                showReimixSnackBar(context, l10n.backupRestored);
+              } catch (_) {
+                if (!mounted) return;
+                showReimixSnackBar(context, l10n.backupInvalid, isError: true);
+              }
+            },
+            style: FilledButton.styleFrom(
+              backgroundColor: colors.accent,
+              foregroundColor: Colors.white,
             ),
+            child: Text(l10n.confirm),
           ),
-          const SizedBox(height: AppDimensions.sp24),
-
-          // ── Online Streaming & Cache Section ─────────────────────────────
-          _SectionHeader(title: 'Online Streaming & Cache', textColor: subtextColor),
-          const SizedBox(height: AppDimensions.sp12),
-          GlassmorphicCard(
-            borderRadius: 24,
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Streaming Quality',
-                  style: AppTextStyles.titleMedium(color: textColor).copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Select audio stream quality (affects mobile data usage)',
-                  style: AppTextStyles.bodyMedium(color: subtextColor),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    _QualitySelectionChip(
-                      label: 'Auto',
-                      isSelected: _streamingQuality == 'auto',
-                      accentColor: accentColor,
-                      textColor: textColor,
-                      onTap: () => _saveStreamingQuality('auto'),
-                    ),
-                    const SizedBox(width: 8),
-                    _QualitySelectionChip(
-                      label: 'Low',
-                      isSelected: _streamingQuality == 'low',
-                      accentColor: accentColor,
-                      textColor: textColor,
-                      onTap: () => _saveStreamingQuality('low'),
-                    ),
-                    const SizedBox(width: 8),
-                    _QualitySelectionChip(
-                      label: 'Medium',
-                      isSelected: _streamingQuality == 'medium',
-                      accentColor: accentColor,
-                      textColor: textColor,
-                      onTap: () => _saveStreamingQuality('medium'),
-                    ),
-                    const SizedBox(width: 8),
-                    _QualitySelectionChip(
-                      label: 'High',
-                      isSelected: _streamingQuality == 'high',
-                      accentColor: accentColor,
-                      textColor: textColor,
-                      onTap: () => _saveStreamingQuality('high'),
-                    ),
-                  ],
-                ),
-                const Divider(height: 32),
-                
-                // Max Cache Size Slider
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'Max Disk Cache Size',
-                      style: AppTextStyles.titleMedium(color: textColor).copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    Text(
-                      '$_maxCacheSizeMb MB',
-                      style: AppTextStyles.titleMedium(color: accentColor).copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Older streamed tracks will be auto-deleted (LRU) when limit is reached',
-                  style: AppTextStyles.bodyMedium(color: subtextColor),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Text('100MB', style: TextStyle(color: subtextColor)),
-                    Expanded(
-                      child: Slider(
-                        value: _maxCacheSizeMb.toDouble(),
-                        min: 100.0,
-                        max: 2000.0,
-                        divisions: 19,
-                        activeColor: accentColor,
-                        label: '${_maxCacheSizeMb}MB',
-                        onChanged: (val) {
-                          _saveMaxCacheSize(val.toInt());
-                        },
-                      ),
-                    ),
-                    Text('2GB', style: TextStyle(color: subtextColor)),
-                  ],
-                ),
-                const Divider(height: 32),
-                
-                // Cache info and Clear button
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Current Cache Size',
-                          style: AppTextStyles.titleMedium(color: textColor).copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          _cacheSizeStr,
-                          style: AppTextStyles.bodyMedium(color: subtextColor),
-                        ),
-                      ],
-                    ),
-                    ElevatedButton.icon(
-                      onPressed: _clearCache,
-                      icon: const FaIcon(FontAwesomeIcons.trashCan, size: 12),
-                      label: const Text('Clear Cache'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.redAccent.withValues(alpha: 0.12),
-                        foregroundColor: Colors.redAccent,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: AppDimensions.sp24),
-
-          // ── Library & Scanning Section ──────────────────────────────────
-          _SectionHeader(title: 'Library & Scanning', textColor: subtextColor),
-          const SizedBox(height: AppDimensions.sp12),
-          GlassmorphicCard(
-            borderRadius: 24,
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Scan duration threshold slider
-                Text(
-                  'Minimum Song Duration',
-                  style: AppTextStyles.titleMedium(color: textColor).copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Ignore audio tracks shorter than ${_scanMinDuration}s (e.g. ringtones/alarms)',
-                  style: AppTextStyles.bodyMedium(color: subtextColor),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Text('0s', style: TextStyle(color: subtextColor)),
-                    Expanded(
-                      child: Slider(
-                        value: _scanMinDuration.toDouble(),
-                        min: 0.0,
-                        max: 120.0,
-                        divisions: 12,
-                        activeColor: accentColor,
-                        label: '${_scanMinDuration}s',
-                        onChanged: (val) {
-                          _saveScanMinDuration(val.toInt());
-                        },
-                      ),
-                    ),
-                    Text('120s', style: TextStyle(color: subtextColor)),
-                  ],
-                ),
-                const Divider(height: 32),
-                
-                // Excluded folders list
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'Excluded Folders',
-                      style: AppTextStyles.titleMedium(color: textColor).copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    IconButton(
-                      icon: FaIcon(FontAwesomeIcons.folderPlus, size: 18, color: accentColor),
-                      onPressed: () => _showAddFolderDialog(context, textColor, surfaceColor, accentColor),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                if (_excludedFolders.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8.0),
-                    child: Text(
-                      'No folders excluded. Scans all directories.',
-                      style: AppTextStyles.bodyMedium(color: subtextColor).copyWith(
-                        fontStyle: FontStyle.italic,
-                      ),
-                    ),
-                  )
-                else
-                  ListView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: _excludedFolders.length,
-                    itemBuilder: (ctx, idx) {
-                      final path = _excludedFolders[idx];
-                      return ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: FaIcon(FontAwesomeIcons.folderOpen, size: 16, color: subtextColor),
-                        title: Text(
-                          path,
-                          style: AppTextStyles.bodyMedium(color: textColor),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        trailing: IconButton(
-                          icon: const FaIcon(FontAwesomeIcons.trashCan, size: 14, color: Colors.redAccent),
-                          onPressed: () => _removeExcludedFolder(path),
-                        ),
-                      );
-                    },
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: AppDimensions.sp24),
-
-          // ── About Section ──────────────────────────────────────────────
-          _SectionHeader(title: AppStrings.about, textColor: subtextColor),
-          const SizedBox(height: AppDimensions.sp12),
-          GlassmorphicCard(
-            borderRadius: 24,
-            padding: EdgeInsets.zero,
-            child: Column(
-              children: [
-                _SettingsTile(
-                  icon: FontAwesomeIcons.circleInfo,
-                  iconBgColor: accentColor.withValues(alpha: 0.12),
-                  iconColor: accentColor,
-                  title: AppStrings.appName,
-                  subtitle: 'Version $_version (build $_build)',
-                ),
-                const Divider(height: 1),
-                _SettingsTile(
-                  icon: FontAwesomeIcons.bug,
-                  iconBgColor: accentColor.withValues(alpha: 0.12),
-                  iconColor: accentColor,
-                  title: AppStrings.errorLog,
-                  subtitle: 'View recent playback errors',
-                  trailing: const FaIcon(FontAwesomeIcons.chevronRight, size: 14),
-                  onTap: () => _showErrorLog(
-                    context,
-                    surfaceColor,
-                    textColor,
-                    subtextColor,
-                    accentColor,
-                    isDark,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 180),
         ],
       ),
     );
   }
 
-  void _showAddFolderDialog(BuildContext context, Color textColor, Color surfaceColor, Color accentColor) {
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
+    final settings = ref.watch(settingsProvider);
+    final themeMode = ref.watch(themeProvider);
+    final activeMood = ref.watch(moodProvider);
+    final activeLocale = settings.localeCode;
+    final settingsNotifier = ref.read(settingsProvider.notifier);
+
+    final cacheMb = _cacheBytes / (1024 * 1024);
+    final cacheRatio = settings.maxCacheSizeMb > 0
+        ? (cacheMb / settings.maxCacheSizeMb).clamp(0.0, 1.0)
+        : 0.0;
+
+    return Scaffold(
+      body: AmbientMoodBackground(
+        mood: activeMood,
+        child: SafeArea(
+          bottom: false,
+          child: CustomScrollView(
+            physics: const BouncingScrollPhysics(),
+            slivers: [
+              SliverAppBar(
+                backgroundColor: Colors.transparent,
+                elevation: 0,
+                pinned: false,
+                floating: true,
+                leading: IconButton(
+                  tooltip: l10n.close,
+                  icon: FaIcon(FontAwesomeIcons.chevronLeft, size: 18, color: colors.textPrimary),
+                  onPressed: () => context.pop(),
+                ),
+                title: Text(
+                  l10n.settings,
+                  style: AppTextStyles.headlineMedium(color: colors.textPrimary)
+                      .copyWith(fontWeight: FontWeight.w800),
+                ),
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppDimensions.screenPaddingH,
+                  0,
+                  AppDimensions.screenPaddingH,
+                  180,
+                ),
+                sliver: SliverList(
+                  delegate: SliverChildListDelegate([
+                    // ── 1. Appearance ──────────────────────────────────────────
+                    ReimixSectionHeader(
+                      title: l10n.sectionAppearance,
+                      padding: const EdgeInsets.symmetric(vertical: AppDimensions.sp12),
+                    ),
+                    GlassmorphicCard(
+                      enableBlur: false,
+                      borderRadius: 24,
+                      padding: EdgeInsets.zero,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.all(AppDimensions.sp16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  l10n.theme,
+                                  style: AppTextStyles.titleMedium(color: colors.textPrimary)
+                                      .copyWith(fontWeight: FontWeight.w700),
+                                ),
+                                const SizedBox(height: 12),
+                                Row(
+                                  children: [
+                                    _ThemeMiniCard(
+                                      label: l10n.themeLight,
+                                      icon: FontAwesomeIcons.sun,
+                                      isSelected: themeMode == ThemeMode.light,
+                                      previewBg: const Color(0xFFFFF8FA),
+                                      previewCard: Colors.white,
+                                      colors: colors,
+                                      onTap: () => ref
+                                          .read(themeProvider.notifier)
+                                          .setTheme(ThemeMode.light),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    _ThemeMiniCard(
+                                      label: l10n.themeSystem,
+                                      icon: FontAwesomeIcons.mobileScreen,
+                                      isSelected: themeMode == ThemeMode.system,
+                                      previewBg: colors.accent.withValues(alpha: 0.2),
+                                      previewCard: colors.surfaceElevated,
+                                      colors: colors,
+                                      onTap: () => ref
+                                          .read(themeProvider.notifier)
+                                          .setTheme(ThemeMode.system),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    _ThemeMiniCard(
+                                      label: l10n.themeDark,
+                                      icon: FontAwesomeIcons.moon,
+                                      isSelected: themeMode == ThemeMode.dark,
+                                      previewBg: const Color(0xFF14131B),
+                                      previewCard: const Color(0xFF232132),
+                                      colors: colors,
+                                      onTap: () => ref
+                                          .read(themeProvider.notifier)
+                                          .setTheme(ThemeMode.dark),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Divider(height: 1),
+                          Padding(
+                            padding: const EdgeInsets.all(AppDimensions.sp16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  l10n.language,
+                                  style: AppTextStyles.titleMedium(color: colors.textPrimary)
+                                      .copyWith(fontWeight: FontWeight.w700),
+                                ),
+                                const SizedBox(height: 10),
+                                Row(
+                                  children: [
+                                    _ChoicePill(
+                                      label: l10n.langSystem,
+                                      isSelected: activeLocale == 'system',
+                                      colors: colors,
+                                      onTap: () => ref
+                                          .read(localeProvider.notifier)
+                                          .setLocaleCode('system'),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _ChoicePill(
+                                      label: l10n.langEnglish,
+                                      isSelected: activeLocale == 'en',
+                                      colors: colors,
+                                      onTap: () =>
+                                          ref.read(localeProvider.notifier).setLocaleCode('en'),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _ChoicePill(
+                                      label: l10n.langIndonesian,
+                                      isSelected: activeLocale == 'id',
+                                      colors: colors,
+                                      onTap: () =>
+                                          ref.read(localeProvider.notifier).setLocaleCode('id'),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Divider(height: 1),
+                          Padding(
+                            padding: const EdgeInsets.all(AppDimensions.sp16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  l10n.defaultMood,
+                                  style: AppTextStyles.titleMedium(color: colors.textPrimary)
+                                      .copyWith(fontWeight: FontWeight.w700),
+                                ),
+                                const SizedBox(height: 12),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: MoodType.values
+                                      .map(
+                                        (m) => _MoodSwatchPill(
+                                          mood: m,
+                                          label: l10n.moodName(m),
+                                          isSelected: activeMood == m,
+                                          colors: colors,
+                                          onTap: () =>
+                                              ref.read(moodProvider.notifier).setMood(m),
+                                        ),
+                                      )
+                                      .toList(),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Divider(height: 1),
+                          _SettingsSwitchTile(
+                            icon: FontAwesomeIcons.wandMagicSparkles,
+                            title: l10n.moodOverlayToggle,
+                            subtitle: l10n.moodOverlaySub,
+                            value: settings.moodOverlayEnabled,
+                            colors: colors,
+                            onChanged: (val) =>
+                                settingsNotifier.update((s) => s.copyWith(moodOverlayEnabled: val)),
+                          ),
+                          const Divider(height: 1),
+                          _SettingsSwitchTile(
+                            icon: FontAwesomeIcons.compactDisc,
+                            title: l10n.vinylModeDefault,
+                            subtitle: l10n.vinylModeSub,
+                            value: settings.vinylModeEnabled,
+                            colors: colors,
+                            onChanged: (val) =>
+                                settingsNotifier.update((s) => s.copyWith(vinylModeEnabled: val)),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // ── 2. Audio & Playback ───────────────────────────────────
+                    ReimixSectionHeader(
+                      title: l10n.sectionAudio,
+                      padding: const EdgeInsets.fromLTRB(0, AppDimensions.sp24, 0, AppDimensions.sp12),
+                    ),
+                    GlassmorphicCard(
+                      enableBlur: false,
+                      borderRadius: 24,
+                      padding: EdgeInsets.zero,
+                      child: Column(
+                        children: [
+                          _SettingsActionTile(
+                            icon: FontAwesomeIcons.sliders,
+                            title: l10n.equalizer,
+                            subtitle:
+                                '${l10n.eqPresetLabel(settings.equalizerPreset)} · ${l10n.equalizerSubtitle}',
+                            colors: colors,
+                            onTap: () => showEqualizerSheet(context),
+                          ),
+                          const Divider(height: 1),
+                          _SettingsSwitchTile(
+                            icon: FontAwesomeIcons.headphones,
+                            title: l10n.audioFocusBehavior,
+                            subtitle: l10n.audioFocusSub,
+                            value: settings.audioFocusPause,
+                            colors: colors,
+                            onChanged: (val) =>
+                                settingsNotifier.update((s) => s.copyWith(audioFocusPause: val)),
+                          ),
+                          const Divider(height: 1),
+                          _SettingsSwitchTile(
+                            icon: FontAwesomeIcons.clockRotateLeft,
+                            title: l10n.restoreSession,
+                            subtitle: l10n.restoreSessionSub,
+                            value: settings.restoreLastSession,
+                            colors: colors,
+                            onChanged: (val) => settingsNotifier.update(
+                              (s) => s.copyWith(restoreLastSession: val),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // ── 3. Online & Storage ───────────────────────────────────
+                    ReimixSectionHeader(
+                      title: l10n.sectionOnline,
+                      padding: const EdgeInsets.fromLTRB(0, AppDimensions.sp24, 0, AppDimensions.sp12),
+                    ),
+                    GlassmorphicCard(
+                      enableBlur: false,
+                      borderRadius: 24,
+                      padding: const EdgeInsets.all(AppDimensions.sp16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            l10n.streamingQuality,
+                            style: AppTextStyles.titleMedium(color: colors.textPrimary)
+                                .copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            l10n.streamingQualitySub,
+                            style: AppTextStyles.bodySmall(color: colors.textSecondary),
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              _ChoicePill(
+                                label: l10n.qualityAuto,
+                                isSelected: settings.streamingQuality == 'auto',
+                                colors: colors,
+                                onTap: () => settingsNotifier.update(
+                                  (s) => s.copyWith(streamingQuality: 'auto'),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              _ChoicePill(
+                                label: l10n.qualityLow,
+                                isSelected: settings.streamingQuality == 'low',
+                                colors: colors,
+                                onTap: () => settingsNotifier.update(
+                                  (s) => s.copyWith(streamingQuality: 'low'),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              _ChoicePill(
+                                label: l10n.qualityMedium,
+                                isSelected: settings.streamingQuality == 'medium',
+                                colors: colors,
+                                onTap: () => settingsNotifier.update(
+                                  (s) => s.copyWith(streamingQuality: 'medium'),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              _ChoicePill(
+                                label: l10n.qualityHigh,
+                                isSelected: settings.streamingQuality == 'high',
+                                colors: colors,
+                                onTap: () => settingsNotifier.update(
+                                  (s) => s.copyWith(streamingQuality: 'high'),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const Divider(height: 28),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                l10n.maxDiskCache,
+                                style: AppTextStyles.titleMedium(color: colors.textPrimary)
+                                    .copyWith(fontWeight: FontWeight.w700),
+                              ),
+                              Text(
+                                '${settings.maxCacheSizeMb} MB',
+                                style: AppTextStyles.numeric(fontSize: 14, color: colors.accent),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            l10n.maxDiskCacheSub,
+                            style: AppTextStyles.bodySmall(color: colors.textSecondary),
+                          ),
+                          Slider(
+                            value: settings.maxCacheSizeMb.clamp(100, 2000).toDouble(),
+                            min: 100,
+                            max: 2000,
+                            divisions: 19,
+                            label: '${settings.maxCacheSizeMb} MB',
+                            onChanged: (val) => settingsNotifier.update(
+                              (s) => s.copyWith(maxCacheSizeMb: val.round()),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                _cacheLoading
+                                    ? '…'
+                                    : '${cacheMb.toStringAsFixed(1)} MB / ${settings.maxCacheSizeMb} MB',
+                                style: AppTextStyles.numeric(fontSize: 12, color: colors.textSecondary),
+                              ),
+                              Text(
+                                '${(cacheRatio * 100).round()}%',
+                                style: AppTextStyles.numeric(fontSize: 12, color: colors.accent),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: LinearProgressIndicator(
+                              value: cacheRatio,
+                              minHeight: 7,
+                              backgroundColor: colors.accent.withValues(alpha: 0.14),
+                              valueColor: AlwaysStoppedAnimation<Color>(colors.accent),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: _clearAudioCache,
+                                  icon: const FaIcon(FontAwesomeIcons.trashCan, size: 12),
+                                  label: Text(l10n.clearAudioCache, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: Theme.of(context).colorScheme.error,
+                                    side: BorderSide(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .error
+                                          .withValues(alpha: 0.4),
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: _clearLyricsCache,
+                                  icon: const FaIcon(FontAwesomeIcons.fileLines, size: 12),
+                                  label: Text(l10n.clearLyricsCache, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: colors.accent,
+                                    side: BorderSide(color: colors.accent.withValues(alpha: 0.4)),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // ── 4. Library & Scanning ─────────────────────────────────
+                    ReimixSectionHeader(
+                      title: l10n.sectionLibrary,
+                      padding: const EdgeInsets.fromLTRB(0, AppDimensions.sp24, 0, AppDimensions.sp12),
+                    ),
+                    GlassmorphicCard(
+                      enableBlur: false,
+                      borderRadius: 24,
+                      padding: const EdgeInsets.all(AppDimensions.sp16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  l10n.minDuration,
+                                  style: AppTextStyles.titleMedium(color: colors.textPrimary)
+                                      .copyWith(fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                              Text(
+                                '${settings.scanMinDurationSeconds}s',
+                                style: AppTextStyles.numeric(fontSize: 14, color: colors.accent),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            l10n.minDurationSub(settings.scanMinDurationSeconds),
+                            style: AppTextStyles.bodySmall(color: colors.textSecondary),
+                          ),
+                          Slider(
+                            value: settings.scanMinDurationSeconds.clamp(0, 120).toDouble(),
+                            min: 0,
+                            max: 120,
+                            divisions: 12,
+                            label: '${settings.scanMinDurationSeconds}s',
+                            onChanged: (val) => settingsNotifier.update(
+                              (s) => s.copyWith(scanMinDurationSeconds: val.round()),
+                            ),
+                          ),
+                          const Divider(height: 24),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                l10n.excludedFolders,
+                                style: AppTextStyles.titleMedium(color: colors.textPrimary)
+                                    .copyWith(fontWeight: FontWeight.w700),
+                              ),
+                              IconButton(
+                                tooltip: l10n.add,
+                                icon: FaIcon(
+                                  FontAwesomeIcons.folderPlus,
+                                  size: 17,
+                                  color: colors.accent,
+                                ),
+                                onPressed: () => _showAddFolderDialog(settings.excludedFolders),
+                              ),
+                            ],
+                          ),
+                          if (settings.excludedFolders.isEmpty)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 6),
+                              child: Text(
+                                l10n.noExcludedFolders,
+                                style: AppTextStyles.bodySmall(color: colors.textSecondary)
+                                    .copyWith(fontStyle: FontStyle.italic),
+                              ),
+                            )
+                          else
+                            ...settings.excludedFolders.map(
+                              (path) => ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                dense: true,
+                                leading: FaIcon(
+                                  FontAwesomeIcons.folderOpen,
+                                  size: 14,
+                                  color: colors.textSecondary,
+                                ),
+                                title: Text(
+                                  path,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppTextStyles.bodySmall(color: colors.textPrimary),
+                                ),
+                                trailing: IconButton(
+                                  tooltip: l10n.remove,
+                                  icon: FaIcon(
+                                    FontAwesomeIcons.trashCan,
+                                    size: 13,
+                                    color: Theme.of(context).colorScheme.error,
+                                  ),
+                                  onPressed: () {
+                                    final next = List<String>.from(settings.excludedFolders)
+                                      ..remove(path);
+                                    settingsNotifier.update(
+                                      (s) => s.copyWith(excludedFolders: next),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ),
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton.icon(
+                              onPressed: _isScanning ? null : _rescanLibrary,
+                              icon: _isScanning
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const FaIcon(FontAwesomeIcons.arrowsRotate, size: 13),
+                              label: Text(l10n.rescanLibrary),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: colors.accent,
+                                foregroundColor: Colors.white,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // ── 5. Backup & Restore ───────────────────────────────────
+                    ReimixSectionHeader(
+                      title: l10n.sectionBackup,
+                      padding: const EdgeInsets.fromLTRB(0, AppDimensions.sp24, 0, AppDimensions.sp12),
+                    ),
+                    GlassmorphicCard(
+                      enableBlur: false,
+                      borderRadius: 24,
+                      padding: EdgeInsets.zero,
+                      child: Column(
+                        children: [
+                          _SettingsActionTile(
+                            icon: FontAwesomeIcons.fileExport,
+                            title: l10n.exportBackup,
+                            subtitle: l10n.playlists,
+                            colors: colors,
+                            trailing: _isBackingUp
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : null,
+                            onTap: _isBackingUp ? null : _exportBackup,
+                          ),
+                          const Divider(height: 1),
+                          _SettingsActionTile(
+                            icon: FontAwesomeIcons.fileImport,
+                            title: l10n.restoreBackup,
+                            subtitle: l10n.restoreBackupHint,
+                            colors: colors,
+                            onTap: _showRestoreBackupDialog,
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // ── 6. Insights & About ───────────────────────────────────
+                    ReimixSectionHeader(
+                      title: l10n.sectionAbout,
+                      padding: const EdgeInsets.fromLTRB(0, AppDimensions.sp24, 0, AppDimensions.sp12),
+                    ),
+                    GlassmorphicCard(
+                      enableBlur: false,
+                      borderRadius: 24,
+                      padding: EdgeInsets.zero,
+                      child: Column(
+                        children: [
+                          _SettingsActionTile(
+                            icon: FontAwesomeIcons.chartSimple,
+                            title: l10n.stats,
+                            subtitle: l10n.timeframe7d,
+                            colors: colors,
+                            onTap: () => context.push(AppRoutes.stats),
+                          ),
+                          const Divider(height: 1),
+                          _SettingsActionTile(
+                            icon: FontAwesomeIcons.bug,
+                            title: l10n.errorLog,
+                            subtitle: l10n.errorLogSub,
+                            colors: colors,
+                            onTap: _showErrorLogDialog,
+                          ),
+                          const Divider(height: 1),
+                          _SettingsActionTile(
+                            icon: FontAwesomeIcons.circleInfo,
+                            title: l10n.appName,
+                            subtitle: 'v$_version ($_build)',
+                            colors: colors,
+                            showChevron: false,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ]),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showAddFolderDialog(List<String> current) {
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
     final controller = TextEditingController();
+
     showDialog<void>(
       context: context,
       builder: (ctx) => ReimixDialog(
-        title: 'Exclude Folder Path',
+        title: l10n.excludedFolders,
         icon: FontAwesomeIcons.folderMinus,
-        accentColor: accentColor,
+        accentColor: colors.accent,
         body: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Enter a directory path to exclude from library scanning (e.g. /WhatsApp Audio/):',
-              style: TextStyle(color: textColor.withValues(alpha: 0.7), fontSize: 13, height: 1.4),
+              l10n.excludeFolderHint,
+              style: AppTextStyles.bodySmall(color: colors.textSecondary),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: controller,
-              style: TextStyle(color: textColor),
+              style: AppTextStyles.bodyMedium(color: colors.textPrimary),
               decoration: InputDecoration(
                 hintText: '/Ringtones',
-                hintStyle: TextStyle(color: textColor.withValues(alpha: 0.4)),
-                enabledBorder: UnderlineInputBorder(
-                  borderSide: BorderSide(color: textColor.withValues(alpha: 0.2)),
-                ),
-                focusedBorder: UnderlineInputBorder(
-                  borderSide: BorderSide(color: accentColor),
-                ),
+                hintStyle: AppTextStyles.bodyMedium(color: colors.textSecondary),
               ),
             ),
           ],
@@ -618,525 +848,453 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
+            child: Text(l10n.cancel, style: TextStyle(color: colors.textSecondary)),
           ),
-          TextButton(
+          FilledButton(
             onPressed: () {
               final path = controller.text.trim();
-              if (path.isNotEmpty) {
-                _addExcludedFolder(path);
+              if (path.isNotEmpty && !current.contains(path)) {
+                ref
+                    .read(settingsProvider.notifier)
+                    .update((s) => s.copyWith(excludedFolders: [...s.excludedFolders, path]));
               }
               Navigator.pop(ctx);
             },
-            child: Text('Add', style: TextStyle(color: accentColor, fontWeight: FontWeight.bold)),
+            style: FilledButton.styleFrom(
+              backgroundColor: colors.accent,
+              foregroundColor: Colors.white,
+            ),
+            child: Text(l10n.add),
           ),
         ],
       ),
     );
   }
 
-  void _showErrorLog(
-    BuildContext context,
-    Color surfaceColor,
-    Color textColor,
-    Color subtextColor,
-    Color accentColor,
-    bool isDark,
-  ) {
+  void _showErrorLogDialog() {
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
+
     showDialog<void>(
       context: context,
-      barrierDismissible: true,
       builder: (ctx) => ReimixDialog(
-        title: AppStrings.errorLog,
+        title: l10n.errorLog,
         icon: FontAwesomeIcons.bug,
-        accentColor: accentColor,
+        accentColor: colors.accent,
         body: Consumer(
-          builder: (context, ref, child) {
+          builder: (context, ref, _) {
             final logs = ref.watch(errorLogProvider);
+            if (logs.isEmpty) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    FaIcon(FontAwesomeIcons.circleCheck, size: 32, color: colors.accent),
+                    const SizedBox(height: 12),
+                    Text(
+                      l10n.noErrorsLogged,
+                      style: AppTextStyles.titleMedium(color: colors.textPrimary)
+                          .copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      l10n.noErrorsSub,
+                      textAlign: TextAlign.center,
+                      style: AppTextStyles.bodySmall(color: colors.textSecondary),
+                    ),
+                  ],
+                ),
+              );
+            }
             return Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4.0),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      TextButton.icon(
-                        onPressed: logs.isEmpty
-                            ? null
-                            : () {
-                                ref.read(errorLogProvider.notifier).clearLogs();
-                              },
-                        icon: FaIcon(
-                          FontAwesomeIcons.trashCan,
-                          size: 12,
-                          color: logs.isEmpty ? Colors.grey : Colors.red,
-                        ),
-                        label: Text(
-                          'Clear Logs',
-                          style: TextStyle(
-                            color: logs.isEmpty ? Colors.grey : Colors.red,
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton.icon(
+                      onPressed: () async {
+                        final text = logs
+                            .map(
+                              (l) =>
+                                  '[${l.timestamp.toIso8601String()}] ${l.message}${l.details != null ? '\n${l.details}' : ''}',
+                            )
+                            .join('\n\n');
+                        await Clipboard.setData(ClipboardData(text: text));
+                        if (!context.mounted) return;
+                        showReimixSnackBar(context, l10n.copied);
+                      },
+                      icon: FaIcon(FontAwesomeIcons.copy, size: 12, color: colors.accent),
+                      label: Text(l10n.copyAll, style: TextStyle(color: colors.accent)),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => ref.read(errorLogProvider.notifier).clearLogs(),
+                      icon: FaIcon(
+                        FontAwesomeIcons.trashCan,
+                        size: 12,
+                        color: Theme.of(context).colorScheme.error,
                       ),
-                    ],
-                  ),
+                      label: Text(
+                        l10n.clearLogs,
+                        style: TextStyle(color: Theme.of(context).colorScheme.error),
+                      ),
+                    ),
+                  ],
                 ),
                 const Divider(height: 1),
-                if (logs.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 30.0, horizontal: 12.0),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          width: 60,
-                          height: 60,
-                          decoration: BoxDecoration(
-                            color: accentColor.withValues(alpha: 0.1),
-                            shape: BoxShape.circle,
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 260),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    itemCount: logs.length,
+                    separatorBuilder: (_, _) => const Divider(height: 12),
+                    itemBuilder: (_, idx) {
+                      final log = logs[idx];
+                      final hh = log.timestamp.hour.toString().padLeft(2, '0');
+                      final mm = log.timestamp.minute.toString().padLeft(2, '0');
+                      final ss = log.timestamp.second.toString().padLeft(2, '0');
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '$hh:$mm:$ss',
+                            style: AppTextStyles.numeric(fontSize: 11, color: colors.textSecondary),
                           ),
-                          child: Center(
-                            child: FaIcon(
-                              FontAwesomeIcons.circleCheck,
-                              color: accentColor,
-                              size: 28,
+                          const SizedBox(height: 2),
+                          Text(
+                            log.message,
+                            style: AppTextStyles.bodySmall(color: colors.textPrimary)
+                                .copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          if (log.details != null && log.details!.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              log.details!,
+                              style: AppTextStyles.bodySmall(color: colors.textSecondary)
+                                  .copyWith(fontFamily: 'monospace', fontSize: 11),
                             ),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          'No errors logged.',
-                          style: AppTextStyles.titleMedium(color: textColor).copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Everything is running smoothly without issues.',
-                          textAlign: TextAlign.center,
-                          style: AppTextStyles.bodyMedium(color: subtextColor),
-                        ),
-                      ],
-                    ),
-                  )
-                else
-                  Container(
-                    constraints: const BoxConstraints(maxHeight: 250),
-                    child: ListView.builder(
-                      shrinkWrap: true,
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      itemCount: logs.length,
-                      itemBuilder: (context, index) {
-                        final log = logs[index];
-                        final timeStr =
-                            '${log.timestamp.hour.toString().padLeft(2, '0')}:${log.timestamp.minute.toString().padLeft(2, '0')}:${log.timestamp.second.toString().padLeft(2, '0')}';
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 6.0, horizontal: 4.0),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 2.0),
-                                    child: const FaIcon(
-                                      FontAwesomeIcons.circleExclamation,
-                                      color: Colors.orange,
-                                      size: 14,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          timeStr,
-                                          style: AppTextStyles.labelSmall(color: subtextColor).copyWith(
-                                            fontFamily: 'monospace',
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          log.message,
-                                          style: AppTextStyles.bodyMedium(color: textColor).copyWith(
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                        if (log.details != null && log.details!.isNotEmpty) ...[
-                                          const SizedBox(height: 4),
-                                          Container(
-                                            width: double.infinity,
-                                            padding: const EdgeInsets.all(8),
-                                            decoration: BoxDecoration(
-                                              color: isDark ? Colors.black26 : Colors.black12.withValues(alpha: 0.05),
-                                              borderRadius: BorderRadius.circular(8),
-                                            ),
-                                            child: Text(
-                                              log.details!,
-                                              style: TextStyle(
-                                                color: subtextColor,
-                                                fontSize: 11,
-                                                fontFamily: 'monospace',
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              if (index < logs.length - 1)
-                                const Divider(height: 16, indent: 22),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
+                          ],
+                        ],
+                      );
+                    },
                   ),
+                ),
               ],
             );
           },
         ),
         actions: [
-          Expanded(
-            child: ElevatedButton(
-              onPressed: () => Navigator.pop(ctx),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: isDark ? Colors.white10 : Colors.black12,
-                foregroundColor: textColor,
-                elevation: 0,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                padding: const EdgeInsets.symmetric(vertical: 12),
-              ),
-              child: const Text(
-                'Close',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-            ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(l10n.close, style: TextStyle(color: colors.accent)),
           ),
         ],
       ),
     );
   }
-
-  static String _moodLabel(MoodType mood) => switch (mood) {
-        MoodType.calm => AppStrings.moodCalm,
-        MoodType.sad => AppStrings.moodSad,
-        MoodType.energetic => AppStrings.moodEnergetic,
-        MoodType.night => AppStrings.moodNight,
-        MoodType.focus => AppStrings.moodFocus,
-      };
 }
 
-// ── Helpers ──────────────────────────────────────────────────────────────────
+// ── Reusable Settings Components ─────────────────────────────────────────────
 
-class _SectionHeader extends StatelessWidget {
-  final String title;
-  final Color textColor;
-  const _SectionHeader({required this.title, required this.textColor});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(left: AppDimensions.sp4),
-      child: Text(
-        title.toUpperCase(),
-        style: AppTextStyles.labelMedium(color: textColor).copyWith(letterSpacing: 1.2),
-      ),
-    );
-  }
-}
-
-class _ThemeSelectionCard extends StatelessWidget {
-  final bool isSelected;
-  final FaIconData icon;
+class _ThemeMiniCard extends StatelessWidget {
   final String label;
-  final Color accentColor;
+  final FaIconData icon;
+  final bool isSelected;
+  final Color previewBg;
+  final Color previewCard;
+  final ReimixThemeColors colors;
   final VoidCallback onTap;
 
-  const _ThemeSelectionCard({
-    required this.isSelected,
-    required this.icon,
+  const _ThemeMiniCard({
     required this.label,
-    required this.accentColor,
+    required this.icon,
+    required this.isSelected,
+    required this.previewBg,
+    required this.previewCard,
+    required this.colors,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
     return Expanded(
-      child: AnimatedScale(
-        scale: isSelected ? 1.03 : 1.0,
-        duration: const Duration(milliseconds: 150),
+      child: GestureDetector(
+        onTap: onTap,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
+          duration: const Duration(milliseconds: 220),
+          padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
+            color: isSelected ? colors.accent.withValues(alpha: 0.14) : colors.glassFill,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: isSelected ? accentColor : (isDark ? Colors.white10 : Colors.black12),
-              width: isSelected ? 2.0 : 1.0,
-            ),
-            boxShadow: isSelected
-                ? [
-                    BoxShadow(
-                      color: accentColor.withValues(alpha: 0.25),
-                      blurRadius: 8,
-                      offset: const Offset(0, 4),
-                    )
-                  ]
-                : [],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(14),
-            child: Material(
-              color: isSelected
-                  ? accentColor.withValues(alpha: 0.08)
-                  : (isDark ? Colors.white.withValues(alpha: 0.02) : Colors.black.withValues(alpha: 0.01)),
-              child: InkWell(
-                onTap: onTap,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  child: Column(
-                    children: [
-                      FaIcon(
-                        icon,
-                        color: isSelected ? accentColor : (isDark ? Colors.white60 : Colors.black54),
-                        size: 20,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        label,
-                        style: AppTextStyles.labelSmall(
-                          color: isSelected ? accentColor : (isDark ? Colors.white70 : Colors.black87),
-                        ).copyWith(
-                          fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              color: isSelected ? colors.accent : colors.glassBorder,
+              width: isSelected ? 1.8 : 1,
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _MoodCapsuleButton extends StatelessWidget {
-  final MoodType mood;
-  final bool isSelected;
-  final Color accentColor;
-  final VoidCallback onTap;
-  final String label;
-
-  const _MoodCapsuleButton({
-    required this.mood,
-    required this.isSelected,
-    required this.accentColor,
-    required this.onTap,
-    required this.label,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final moodColors = MoodTheme.of(mood);
-    final moodAccent = moodColors.accent;
-
-    return AnimatedScale(
-      scale: isSelected ? 1.05 : 1.0,
-      duration: const Duration(milliseconds: 150),
-      child: Container(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(24),
-          boxShadow: isSelected
-              ? [
-                  BoxShadow(
-                    color: moodAccent.withValues(alpha: 0.35),
-                    blurRadius: 10,
-                    offset: const Offset(0, 4),
-                  )
-                ]
-              : [],
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(24),
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: onTap,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          child: Column(
+            children: [
+              Container(
+                height: 36,
+                width: double.infinity,
+                padding: const EdgeInsets.all(6),
                 decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: isSelected
-                        ? [moodAccent, moodAccent.withValues(alpha: 0.75)]
-                        : [
-                            isDark ? Colors.white.withValues(alpha: 0.04) : Colors.black.withValues(alpha: 0.02),
-                            isDark ? Colors.white.withValues(alpha: 0.02) : Colors.black.withValues(alpha: 0.01),
-                          ],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(24),
-                  border: Border.all(
-                    color: isSelected
-                        ? moodAccent
-                        : (isDark ? Colors.white.withValues(alpha: 0.08) : Colors.black.withValues(alpha: 0.08)),
-                    width: 1.0,
-                  ),
+                  color: previewBg,
+                  borderRadius: BorderRadius.circular(10),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    FaIcon(
-                      _moodIcon(mood),
-                      color: isSelected ? Colors.white : moodAccent,
-                      size: 13,
+                    Container(
+                      height: 6,
+                      width: 22,
+                      decoration: BoxDecoration(
+                        color: colors.accent,
+                        borderRadius: BorderRadius.circular(3),
+                      ),
                     ),
-                    const SizedBox(width: 8),
-                    Text(
-                      label,
-                      style: AppTextStyles.labelSmall(
-                        color: isSelected ? Colors.white : (isDark ? Colors.white70 : Colors.black87),
-                      ).copyWith(
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                    Container(
+                      height: 10,
+                      width: double.infinity,
+                      decoration: BoxDecoration(
+                        color: previewCard,
+                        borderRadius: BorderRadius.circular(4),
                       ),
                     ),
                   ],
                 ),
               ),
-            ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  FaIcon(
+                    icon,
+                    size: 11,
+                    color: isSelected ? colors.accent : colors.textSecondary,
+                  ),
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.labelSmall(
+                        color: isSelected ? colors.accent : colors.textPrimary,
+                      ).copyWith(fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       ),
     );
   }
-
-  FaIconData _moodIcon(MoodType mood) => switch (mood) {
-        MoodType.calm => FontAwesomeIcons.mugHot,
-        MoodType.sad => FontAwesomeIcons.cloudRain,
-        MoodType.energetic => FontAwesomeIcons.bolt,
-        MoodType.night => FontAwesomeIcons.moon,
-        MoodType.focus => FontAwesomeIcons.brain,
-      };
 }
 
-class _SettingsTile extends StatelessWidget {
-  final FaIconData icon;
-  final Color iconBgColor;
-  final Color iconColor;
-  final String title;
-  final String? subtitle;
-  final Widget? trailing;
-  final VoidCallback? onTap;
-
-  const _SettingsTile({
-    required this.icon,
-    required this.iconBgColor,
-    required this.iconColor,
-    required this.title,
-    this.subtitle,
-    this.trailing,
-    this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final textColor = isDark ? AppColorsDark.onBackground : AppColorsLight.onBackground;
-    final subtextColor = isDark ? AppColorsDark.subtext : AppColorsLight.subtext;
-
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: Container(
-        width: 38,
-        height: 38,
-        decoration: BoxDecoration(
-          color: iconBgColor,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Center(
-          child: FaIcon(icon, color: iconColor, size: 14),
-        ),
-      ),
-      title: Text(
-        title,
-        style: AppTextStyles.titleMedium(color: textColor).copyWith(
-          fontWeight: FontWeight.bold,
-        ),
-      ),
-      subtitle: subtitle != null
-          ? Text(
-              subtitle!,
-              style: AppTextStyles.bodyMedium(color: subtextColor),
-            )
-          : null,
-      trailing: trailing,
-      onTap: onTap,
-    );
-  }
-}
-
-class _QualitySelectionChip extends StatelessWidget {
+class _ChoicePill extends StatelessWidget {
   final String label;
   final bool isSelected;
-  final Color accentColor;
-  final Color textColor;
+  final ReimixThemeColors colors;
   final VoidCallback onTap;
 
-  const _QualitySelectionChip({
+  const _ChoicePill({
     required this.label,
     required this.isSelected,
-    required this.accentColor,
-    required this.textColor,
+    required this.colors,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Expanded(
       child: GestureDetector(
         onTap: onTap,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.symmetric(vertical: 10),
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
           decoration: BoxDecoration(
-            color: isSelected
-                ? accentColor.withValues(alpha: 0.15)
-                : (isDark ? Colors.white.withValues(alpha: 0.04) : Colors.black.withValues(alpha: 0.04)),
-            borderRadius: BorderRadius.circular(12),
+            color: isSelected ? colors.accent : colors.glassFill,
+            borderRadius: BorderRadius.circular(14),
             border: Border.all(
-              color: isSelected ? accentColor : Colors.transparent,
-              width: 1.5,
+              color: isSelected ? colors.accent : colors.glassBorder,
             ),
           ),
           child: Center(
             child: Text(
               label,
-              style: AppTextStyles.labelMedium(
-                color: isSelected ? accentColor : textColor.withValues(alpha: 0.7),
-              ).copyWith(
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyles.labelSmall(
+                color: isSelected ? Colors.white : colors.textPrimary,
+              ).copyWith(fontWeight: FontWeight.w700),
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+class _MoodSwatchPill extends StatelessWidget {
+  final MoodType mood;
+  final String label;
+  final bool isSelected;
+  final ReimixThemeColors colors;
+  final VoidCallback onTap;
+
+  const _MoodSwatchPill({
+    required this.mood,
+    required this.label,
+    required this.isSelected,
+    required this.colors,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final moodColor = MoodTheme.of(mood).accent;
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: isSelected ? moodColor.withValues(alpha: 0.18) : colors.glassFill,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isSelected ? moodColor : colors.glassBorder,
+            width: isSelected ? 1.6 : 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 10,
+              height: 10,
+              decoration: BoxDecoration(color: moodColor, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: AppTextStyles.labelSmall(
+                color: isSelected ? moodColor : colors.textPrimary,
+              ).copyWith(fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsSwitchTile extends StatelessWidget {
+  final FaIconData icon;
+  final String title;
+  final String subtitle;
+  final bool value;
+  final ReimixThemeColors colors;
+  final ValueChanged<bool> onChanged;
+
+  const _SettingsSwitchTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.value,
+    required this.colors,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: AppDimensions.sp16,
+        vertical: 4,
+      ),
+      leading: Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          color: colors.accent.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Center(child: FaIcon(icon, size: 15, color: colors.accent)),
+      ),
+      title: Text(
+        title,
+        style: AppTextStyles.titleMedium(color: colors.textPrimary)
+            .copyWith(fontSize: 15, fontWeight: FontWeight.w700),
+      ),
+      subtitle: Text(
+        subtitle,
+        style: AppTextStyles.bodySmall(color: colors.textSecondary),
+      ),
+      trailing: Switch.adaptive(
+        value: value,
+        activeThumbColor: colors.accent,
+        onChanged: onChanged,
+      ),
+    );
+  }
+}
+
+class _SettingsActionTile extends StatelessWidget {
+  final FaIconData icon;
+  final String title;
+  final String subtitle;
+  final ReimixThemeColors colors;
+  final VoidCallback? onTap;
+  final Widget? trailing;
+  final bool showChevron;
+
+  const _SettingsActionTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.colors,
+    this.onTap,
+    this.trailing,
+    this.showChevron = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      onTap: onTap,
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: AppDimensions.sp16,
+        vertical: 4,
+      ),
+      leading: Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          color: colors.accent.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Center(child: FaIcon(icon, size: 15, color: colors.accent)),
+      ),
+      title: Text(
+        title,
+        style: AppTextStyles.titleMedium(color: colors.textPrimary)
+            .copyWith(fontSize: 15, fontWeight: FontWeight.w700),
+      ),
+      subtitle: Text(
+        subtitle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: AppTextStyles.bodySmall(color: colors.textSecondary),
+      ),
+      trailing: trailing ??
+          (showChevron
+              ? FaIcon(FontAwesomeIcons.chevronRight, size: 13, color: colors.textSecondary)
+              : null),
     );
   }
 }

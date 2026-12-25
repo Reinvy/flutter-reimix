@@ -1,24 +1,29 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:share_plus/share_plus.dart';
 
-import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_dimensions.dart';
 import '../../../core/constants/app_text_styles.dart';
+import '../../../core/l10n/app_localizations.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/mood_theme.dart';
 import '../../../domain/entities/playlist.dart';
 import '../../../domain/entities/song.dart';
+import '../../providers/di_providers.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/playlist_provider.dart';
-import '../../widgets/song_list_tile.dart';
+import '../../widgets/reimix_bottom_sheet.dart';
 import '../../widgets/reimix_dialog.dart';
+import '../../widgets/reimix_empty_state.dart';
+import '../../widgets/reimix_snackbar.dart';
+import '../../widgets/song_artwork.dart';
+import '../../widgets/song_list_tile.dart';
 
-/// Shows songs inside a user-created playlist or a smart playlist.
-///
-/// Pass [playlistId] for user playlists, or [smartType] for smart playlists
-/// ('recently_played', 'most_played', 'favorites').
+/// Detail view for user-created playlists (editable, reorderable, multi-add,
+/// rename, edit cover, M3U export) and smart mixes.
 class PlaylistDetailScreen extends ConsumerWidget {
   final int? playlistId;
   final String? smartType;
@@ -28,181 +33,182 @@ class PlaylistDetailScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bgColor = isDark ? AppColorsDark.background : AppColorsLight.background;
-
     if (smartType != null) {
-      return _buildSmartDetail(context, ref, isDark, bgColor);
+      return _SmartPlaylistView(smartType: smartType!);
     }
-    return _buildUserDetail(context, ref, isDark, bgColor);
+    return _UserPlaylistView(playlistId: playlistId!);
   }
+}
 
-  // ── Smart playlist ─────────────────────────────────────────────────────────
+class _SmartPlaylistView extends ConsumerStatefulWidget {
+  final String smartType;
+  const _SmartPlaylistView({required this.smartType});
 
-  Widget _buildSmartDetail(BuildContext context, WidgetRef ref, bool isDark, Color bgColor) {
-    final libraryAsync = ref.watch(libraryProvider);
-    final recentlyPlayedAsync = ref.watch(recentlyPlayedProvider);
-    final favoritesAsync = ref.watch(favoritesProvider);
+  @override
+  ConsumerState<_SmartPlaylistView> createState() => _SmartPlaylistViewState();
+}
 
-    final (String title, FaIconData icon, AsyncValue<List<Song>> songsAsync) = switch (smartType) {
-      'recently_played' => ('Recently Played', FontAwesomeIcons.clockRotateLeft, recentlyPlayedAsync),
-      'most_played' => (
-        'Most Played',
-        FontAwesomeIcons.chartLine,
-        libraryAsync.whenData(
-          (s) =>
-              s.where((x) => x.playCount > 5).toList()
-                ..sort((a, b) => b.playCount.compareTo(a.playCount)),
-        ),
-      ),
-      'favorites' => ('Favorites', FontAwesomeIcons.solidHeart, favoritesAsync),
-      _ => ('Playlist', FontAwesomeIcons.list, const AsyncData<List<Song>>([])),
-    };
+class _SmartPlaylistViewState extends ConsumerState<_SmartPlaylistView> {
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
+    final currentSongId = ref.watch(playerProvider.select((s) => s.currentSong?.id));
+
+    String title;
+    FaIconData icon;
+    AsyncValue<List<Song>> songsAsync;
+
+    if (widget.smartType.startsWith('mood_')) {
+      final moodName = widget.smartType.replaceFirst('mood_', '');
+      final mood = MoodType.values.firstWhere((m) => m.name == moodName, orElse: () => MoodType.calm);
+      title = l10n.moodMixTitle(mood);
+      icon = FontAwesomeIcons.wandMagicSparkles;
+      songsAsync = ref.watch(moodSongsProvider(mood));
+    } else {
+      switch (widget.smartType) {
+        case 'recently_played':
+          title = l10n.recentlyPlayed;
+          icon = FontAwesomeIcons.clockRotateLeft;
+          songsAsync = ref.watch(recentlyPlayedProvider);
+        case 'most_played':
+          title = l10n.mostPlayed;
+          icon = FontAwesomeIcons.chartLine;
+          songsAsync = ref.watch(mostPlayedProvider);
+        case 'favorites':
+          title = l10n.yourFavorites;
+          icon = FontAwesomeIcons.solidHeart;
+          songsAsync = ref.watch(allFavoritesProvider);
+        case 'added_this_week':
+          title = l10n.addedThisWeek;
+          icon = FontAwesomeIcons.calendarWeek;
+          songsAsync = ref.watch(addedThisWeekProvider);
+        case 'never_played':
+          title = l10n.neverPlayed;
+          icon = FontAwesomeIcons.compass;
+          songsAsync = ref.watch(neverPlayedProvider);
+        default:
+          title = l10n.playlists;
+          icon = FontAwesomeIcons.listUl;
+          songsAsync = const AsyncData([]);
+      }
+    }
 
     return Scaffold(
-      backgroundColor: bgColor,
       body: songsAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Error: $e')),
-        data: (songs) => _DetailBody(
-          title: title,
-          icon: icon,
-          songs: songs,
-          isSmartPlaylist: true,
-          onPlayAll: (songs) => _playAll(ref, songs),
-          onShuffle: (songs) => _shuffle(ref, songs),
-        ),
-      ),
-    );
-  }
+        error: (e, _) => ReimixEmptyState(icon: FontAwesomeIcons.circleExclamation, title: '$e'),
+        data: (songs) {
+          final visible = _query.isEmpty
+              ? songs
+              : songs
+                    .where(
+                      (s) =>
+                          s.title.toLowerCase().contains(_query) ||
+                          (s.artist?.toLowerCase().contains(_query) ?? false),
+                    )
+                    .toList();
 
-  // ── User playlist ──────────────────────────────────────────────────────────
-
-  Widget _buildUserDetail(BuildContext context, WidgetRef ref, bool isDark, Color bgColor) {
-    final playlistsAsync = ref.watch(playlistProvider);
-
-    return Scaffold(
-      backgroundColor: bgColor,
-      body: playlistsAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Error: $e')),
-        data: (playlists) {
-          final pl = playlists.firstWhere(
-            (p) => p.id == playlistId,
-            orElse: () => Playlist(id: 0, name: 'Not found', createdAt: DateTime.now()),
-          );
-          if (pl.id == 0) {
-            return const Center(child: Text('Playlist not found.'));
-          }
-          return _EditablePlaylistBody(
-            playlist: pl,
-            onPlayAll: (songs) => _playAll(ref, songs),
-            onShuffle: (songs) => _shuffle(ref, songs),
-            onRemoveSong: (songId) => ref.read(playlistProvider.notifier).removeSong(pl.id, songId),
-            onReorder: (songIds) => ref.read(playlistProvider.notifier).reorder(pl.id, songIds),
+          return CustomScrollView(
+            slivers: [
+              SliverAppBar(
+                expandedHeight: 200,
+                pinned: true,
+                flexibleSpace: FlexibleSpaceBar(
+                  title: Text(title, style: AppTextStyles.titleLarge(color: Colors.white)),
+                  background: _HeaderBanner(songs: songs, icon: icon),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppDimensions.screenPaddingH,
+                    12,
+                    AppDimensions.screenPaddingH,
+                    6,
+                  ),
+                  child: Column(
+                    children: [
+                      _ActionButtons(songs: songs),
+                      const SizedBox(height: 10),
+                      TextField(
+                        onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
+                        decoration: InputDecoration(
+                          isDense: true,
+                          hintText: l10n.filterHint,
+                          prefixIcon: const Icon(Icons.search, size: 18),
+                          filled: true,
+                          fillColor: colors.glassFill,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide.none,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (visible.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: ReimixEmptyState(icon: icon, title: l10n.noMusicFound),
+                )
+              else
+                SliverList.builder(
+                  itemCount: visible.length,
+                  itemBuilder: (context, i) {
+                    final song = visible[i];
+                    return SongListTile(
+                      song: song,
+                      isPlaying: currentSongId == song.id,
+                      onTap: () => ref.read(playerProvider.notifier).play(
+                        song,
+                        queue: songs,
+                        index: songs.indexOf(song).clamp(0, songs.length - 1),
+                      ),
+                    );
+                  },
+                ),
+              SliverToBoxAdapter(child: SizedBox(height: currentSongId != null ? 186 : 112)),
+            ],
           );
         },
       ),
     );
   }
-
-  void _playAll(WidgetRef ref, List<Song> songs) {
-    if (songs.isEmpty) return;
-    ref.read(playerProvider.notifier).play(songs.first, queue: songs, index: 0);
-  }
-
-  void _shuffle(WidgetRef ref, List<Song> songs) {
-    if (songs.isEmpty) return;
-    final shuffled = [...songs]..shuffle();
-    ref.read(playerProvider.notifier).play(shuffled.first, queue: shuffled, index: 0);
-  }
 }
 
-// ── Non-editable detail body (smart playlists) ────────────────────────────────
-
-class _DetailBody extends StatelessWidget {
-  final String title;
-  final FaIconData icon;
-  final List<Song> songs;
-  final bool isSmartPlaylist;
-  final void Function(List<Song>) onPlayAll;
-  final void Function(List<Song>) onShuffle;
-
-  const _DetailBody({
-    required this.title,
-    required this.icon,
-    required this.songs,
-    required this.isSmartPlaylist,
-    required this.onPlayAll,
-    required this.onShuffle,
-  });
+class _UserPlaylistView extends ConsumerWidget {
+  final int playlistId;
+  const _UserPlaylistView({required this.playlistId});
 
   @override
-  Widget build(BuildContext context) {
-    return CustomScrollView(
-      slivers: [
-        SliverAppBar(
-          expandedHeight: 220,
-          pinned: true,
-          flexibleSpace: FlexibleSpaceBar(
-            title: Text(title, style: AppTextStyles.titleLarge()),
-            background: _HeaderCollage(songs: songs, icon: icon),
-          ),
-        ),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppDimensions.screenPaddingH,
-              vertical: AppDimensions.sp16,
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: () => onPlayAll(songs),
-                    icon: const FaIcon(FontAwesomeIcons.play, size: 14),
-                    label: const Text('Play All'),
-                  ),
-                ),
-                const SizedBox(width: AppDimensions.sp12),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => onShuffle(songs),
-                    icon: const FaIcon(FontAwesomeIcons.shuffle, size: 14),
-                    label: const Text('Shuffle'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        SliverList.builder(
-          itemCount: songs.length,
-          itemBuilder: (context, i) =>
-              SongListTile(song: songs[i], onTap: () => onPlayAll(songs.sublist(i))),
-        ),
-        const SliverToBoxAdapter(child: SizedBox(height: 180)),
-      ],
+  Widget build(BuildContext context, WidgetRef ref) {
+    final playlistsAsync = ref.watch(playlistProvider);
+    final l10n = context.l10n;
+
+    return Scaffold(
+      body: playlistsAsync.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (e, _) => ReimixEmptyState(icon: FontAwesomeIcons.circleExclamation, title: '$e'),
+        data: (playlists) {
+          final pl = playlists.where((p) => p.id == playlistId).firstOrNull;
+          if (pl == null) {
+            return ReimixEmptyState(icon: FontAwesomeIcons.listUl, title: l10n.playlistNotFound);
+          }
+          return _EditablePlaylistBody(playlist: pl);
+        },
+      ),
     );
   }
 }
 
-// ── Editable playlist body (user playlists) ───────────────────────────────────
-
 class _EditablePlaylistBody extends ConsumerStatefulWidget {
   final Playlist playlist;
-  final void Function(List<Song>) onPlayAll;
-  final void Function(List<Song>) onShuffle;
-  final void Function(int songId) onRemoveSong;
-  final void Function(List<int> songIds) onReorder;
-
-  const _EditablePlaylistBody({
-    required this.playlist,
-    required this.onPlayAll,
-    required this.onShuffle,
-    required this.onRemoveSong,
-    required this.onReorder,
-  });
+  const _EditablePlaylistBody({required this.playlist});
 
   @override
   ConsumerState<_EditablePlaylistBody> createState() => _EditablePlaylistBodyState();
@@ -210,6 +216,7 @@ class _EditablePlaylistBody extends ConsumerStatefulWidget {
 
 class _EditablePlaylistBodyState extends ConsumerState<_EditablePlaylistBody> {
   late List<Song> _songs;
+  String _query = '';
 
   @override
   void initState() {
@@ -218,57 +225,118 @@ class _EditablePlaylistBodyState extends ConsumerState<_EditablePlaylistBody> {
   }
 
   @override
-  void didUpdateWidget(_EditablePlaylistBody old) {
-    super.didUpdateWidget(old);
-    if (old.playlist != widget.playlist) {
+  void didUpdateWidget(covariant _EditablePlaylistBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.playlist != widget.playlist) {
       _songs = List<Song>.from(widget.playlist.songs);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
+    final currentSongId = ref.watch(playerProvider.select((s) => s.currentSong?.id));
+    final visible = _query.isEmpty
+        ? _songs
+        : _songs
+              .where(
+                (s) =>
+                    s.title.toLowerCase().contains(_query) ||
+                    (s.artist?.toLowerCase().contains(_query) ?? false),
+              )
+              .toList();
+
     return CustomScrollView(
       slivers: [
         SliverAppBar(
           expandedHeight: 220,
           pinned: true,
+          actions: [
+            IconButton(
+              tooltip: l10n.addSongs,
+              icon: const FaIcon(FontAwesomeIcons.circlePlus, size: 17, color: Colors.white),
+              onPressed: () => _showMultiAddSheet(context),
+            ),
+            PopupMenuButton<String>(
+              icon: const FaIcon(FontAwesomeIcons.ellipsisVertical, size: 16, color: Colors.white),
+              onSelected: (value) async {
+                switch (value) {
+                  case 'rename':
+                    await _renamePlaylist(context);
+                  case 'cover':
+                    final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
+                    if (picked != null) {
+                      await ref
+                          .read(playlistProvider.notifier)
+                          .updateCover(widget.playlist.id, picked.path);
+                    }
+                  case 'export':
+                    final m3u = ref.read(backupRepositoryProvider).exportPlaylistM3u(widget.playlist);
+                    await SharePlus.instance.share(
+                      ShareParams(text: m3u, subject: '${widget.playlist.name}.m3u'),
+                    );
+                }
+              },
+              itemBuilder: (_) => [
+                PopupMenuItem(value: 'rename', child: Text(l10n.rename)),
+                PopupMenuItem(value: 'cover', child: Text(l10n.editCover)),
+                PopupMenuItem(value: 'export', child: Text(l10n.exportM3u)),
+              ],
+            ),
+          ],
           flexibleSpace: FlexibleSpaceBar(
-            title: Text(widget.playlist.name, style: AppTextStyles.titleLarge()),
-            background: _HeaderCollage(songs: _songs, coverPath: widget.playlist.coverImagePath),
+            title: Text(
+              widget.playlist.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyles.titleLarge(color: Colors.white),
+            ),
+            background: _HeaderBanner(
+              songs: _songs,
+              coverPath: widget.playlist.coverImagePath,
+            ),
           ),
         ),
         SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppDimensions.screenPaddingH,
-              vertical: AppDimensions.sp16,
+            padding: const EdgeInsets.fromLTRB(
+              AppDimensions.screenPaddingH,
+              12,
+              AppDimensions.screenPaddingH,
+              6,
             ),
-            child: Row(
+            child: Column(
               children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: () => widget.onPlayAll(_songs),
-                    icon: const FaIcon(FontAwesomeIcons.play, size: 14),
-                    label: const Text('Play All'),
-                  ),
-                ),
-                const SizedBox(width: AppDimensions.sp12),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => widget.onShuffle(_songs),
-                    icon: const FaIcon(FontAwesomeIcons.shuffle, size: 14),
-                    label: const Text('Shuffle'),
+                _ActionButtons(songs: _songs),
+                const SizedBox(height: 10),
+                TextField(
+                  onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: l10n.filterHint,
+                    prefixIcon: const Icon(Icons.search, size: 18),
+                    filled: true,
+                    fillColor: colors.glassFill,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide.none,
+                    ),
                   ),
                 ),
               ],
             ),
           ),
         ),
-        if (_songs.isEmpty)
-          const SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.all(AppDimensions.sp32),
-              child: Center(child: Text('No songs yet. Add songs from the Library.')),
+        if (visible.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: ReimixEmptyState(
+              icon: FontAwesomeIcons.music,
+              title: l10n.emptyPlaylistSongs,
+              actionLabel: l10n.addSongs,
+              actionIcon: FontAwesomeIcons.plus,
+              onAction: () => _showMultiAddSheet(context),
             ),
           )
         else
@@ -276,130 +344,272 @@ class _EditablePlaylistBodyState extends ConsumerState<_EditablePlaylistBody> {
             child: ReorderableListView.builder(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
-              itemCount: _songs.length,
-              onReorder: (oldIndex, newIndex) {
+              itemCount: visible.length,
+              onReorderItem: (oldIndex, newIndex) {
+                if (_query.isNotEmpty) return;
                 setState(() {
-                  if (newIndex > oldIndex) newIndex -= 1;
-                  final song = _songs.removeAt(oldIndex);
-                  _songs.insert(newIndex, song);
+                  final moved = _songs.removeAt(oldIndex);
+                  _songs.insert(newIndex, moved);
                 });
-                widget.onReorder(_songs.map((s) => s.id).toList());
+                ref
+                    .read(playlistProvider.notifier)
+                    .reorder(widget.playlist.id, _songs.map((s) => s.id).toList());
               },
               itemBuilder: (context, i) {
-                final song = _songs[i];
+                final song = visible[i];
+                final fullIndex = _songs.indexOf(song).clamp(0, _songs.length - 1);
                 return Dismissible(
-                  key: ValueKey(song.id),
+                  key: ValueKey('pl_${widget.playlist.id}_${song.id}'),
                   direction: DismissDirection.endToStart,
                   background: Container(
                     alignment: Alignment.centerRight,
-                    color: Colors.red,
-                    padding: const EdgeInsets.symmetric(horizontal: AppDimensions.sp16),
-                    child: const FaIcon(FontAwesomeIcons.trashCan, color: Colors.white, size: 18),
+                    padding: const EdgeInsets.only(right: 20),
+                    color: Colors.redAccent.withValues(alpha: 0.25),
+                    child: const FaIcon(FontAwesomeIcons.trashCan, color: Colors.redAccent, size: 16),
                   ),
                   onDismissed: (_) {
-                    setState(() => _songs.removeAt(i));
-                    widget.onRemoveSong(song.id);
+                    setState(() => _songs.removeWhere((s) => s.id == song.id));
+                    ref.read(playlistProvider.notifier).removeSong(widget.playlist.id, song.id);
                   },
                   child: SongListTile(
-                    key: ValueKey('tile_${song.id}'),
+                    key: ValueKey('pl_tile_${song.id}'),
                     song: song,
-                    onLongPress: () => _confirmRemove(context, song),
+                    isPlaying: currentSongId == song.id,
+                    onTap: () => ref.read(playerProvider.notifier).play(
+                      song,
+                      queue: _songs,
+                      index: fullIndex,
+                    ),
+                    onRemoveFromPlaylist: () {
+                      setState(() => _songs.removeWhere((s) => s.id == song.id));
+                      ref.read(playlistProvider.notifier).removeSong(widget.playlist.id, song.id);
+                    },
                   ),
                 );
               },
             ),
           ),
-        const SliverToBoxAdapter(child: SizedBox(height: 180)),
+        SliverToBoxAdapter(child: SizedBox(height: currentSongId != null ? 186 : 112)),
       ],
     );
   }
 
-  Future<void> _confirmRemove(BuildContext context, Song song) async {
-    final confirmed = await showDialog<bool>(
+  Future<void> _renamePlaylist(BuildContext context) async {
+    final l10n = context.l10n;
+    final ctrl = TextEditingController(text: widget.playlist.name);
+    final nextName = await showDialog<String>(
       context: context,
       builder: (ctx) => ReimixDialog(
-        title: 'Remove Song',
-        icon: FontAwesomeIcons.circleMinus,
-        body: Text(
-          'Remove "${song.title}" from this playlist?',
-          style: const TextStyle(height: 1.4),
+        title: l10n.rename,
+        icon: FontAwesomeIcons.penToSquare,
+        body: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLength: 60,
+          decoration: InputDecoration(
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+          ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Remove', style: TextStyle(color: Colors.red)),
-          ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: Text(l10n.save)),
         ],
       ),
     );
-    if (confirmed == true) {
-      setState(() => _songs.removeWhere((s) => s.id == song.id));
-      widget.onRemoveSong(song.id);
-    }
+    ctrl.dispose();
+    if (nextName == null || nextName.isEmpty) return;
+    await ref.read(playlistProvider.notifier).rename(widget.playlist.id, nextName);
+  }
+
+  Future<void> _showMultiAddSheet(BuildContext context) async {
+    final allSongs = await ref.read(libraryProvider.future);
+    final existingIds = _songs.map((s) => s.id).toSet();
+    final candidates = allSongs.where((s) => !existingIds.contains(s.id)).toList();
+    if (!context.mounted) return;
+
+    final chosen = <int>{};
+    await showReimixBottomSheet<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final l10n = ctx.l10n;
+          final colors = ReimixThemeColors.of(ctx);
+          return SizedBox(
+            height: MediaQuery.sizeOf(ctx).height * 0.72,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${l10n.addSongs} (${chosen.length})',
+                          style: AppTextStyles.titleLarge(color: colors.textPrimary),
+                        ),
+                      ),
+                      FilledButton(
+                        onPressed: chosen.isEmpty
+                            ? null
+                            : () async {
+                                final toAdd = candidates.where((s) => chosen.contains(s.id)).toList();
+                                await ref
+                                    .read(playlistProvider.notifier)
+                                    .addSongs(widget.playlist.id, toAdd);
+                                if (!ctx.mounted) return;
+                                Navigator.pop(ctx);
+                                showReimixSnackBar(context, l10n.addedToPlaylist);
+                              },
+                        style: FilledButton.styleFrom(backgroundColor: colors.accent),
+                        child: Text(l10n.add),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: candidates.isEmpty
+                      ? ReimixEmptyState(icon: FontAwesomeIcons.music, title: l10n.noMusicFound)
+                      : ListView.builder(
+                          itemCount: candidates.length,
+                          itemBuilder: (_, i) {
+                            final s = candidates[i];
+                            final selected = chosen.contains(s.id);
+                            return SongListTile(
+                              song: s,
+                              isCompact: true,
+                              isSelectable: true,
+                              isSelected: selected,
+                              onTap: () => setSheetState(() {
+                                if (selected) {
+                                  chosen.remove(s.id);
+                                } else {
+                                  chosen.add(s.id);
+                                }
+                              }),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
   }
 }
 
-// ── Header collage ────────────────────────────────────────────────────────────
+class _ActionButtons extends ConsumerWidget {
+  final List<Song> songs;
+  const _ActionButtons({required this.songs});
 
-class _HeaderCollage extends StatelessWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
+    return Row(
+      children: [
+        Expanded(
+          child: FilledButton.icon(
+            onPressed: songs.isEmpty
+                ? null
+                : () => ref.read(playerProvider.notifier).play(songs.first, queue: songs, index: 0),
+            style: FilledButton.styleFrom(
+              backgroundColor: colors.accent,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+            icon: const FaIcon(FontAwesomeIcons.play, size: 12),
+            label: Text(l10n.playAll, style: const TextStyle(fontWeight: FontWeight.w800)),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: OutlinedButton.icon(
+            onPressed: songs.isEmpty
+                ? null
+                : () {
+                    final shuffled = List<Song>.from(songs)..shuffle();
+                    ref.read(playerProvider.notifier).play(
+                      shuffled.first,
+                      queue: shuffled,
+                      index: 0,
+                    );
+                  },
+            style: OutlinedButton.styleFrom(
+              foregroundColor: colors.accent,
+              side: BorderSide(color: colors.accent.withValues(alpha: 0.5)),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+            icon: const FaIcon(FontAwesomeIcons.shuffle, size: 12),
+            label: Text(l10n.shuffle, style: const TextStyle(fontWeight: FontWeight.w800)),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _HeaderBanner extends StatelessWidget {
   final List<Song> songs;
   final String? coverPath;
   final FaIconData? icon;
 
-  const _HeaderCollage({required this.songs, this.coverPath, this.icon});
+  const _HeaderBanner({required this.songs, this.coverPath, this.icon});
 
   @override
   Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.tertiary;
-
-    // Explicit cover image
-    if (coverPath != null) {
-      return Image.file(File(coverPath!), fit: BoxFit.cover, width: double.infinity);
-    }
-
-    // 4-art collage
-    final arts = songs
-        .where((s) => s.albumArtPath != null && s.albumArtPath!.isNotEmpty)
-        .map((s) => s.albumArtPath!)
-        .toSet()
-        .take(4)
-        .toList();
-
-    if (arts.length >= 4) {
-      return GridView.count(
-        physics: const NeverScrollableScrollPhysics(),
+    final colors = ReimixThemeColors.of(context);
+    Widget bg;
+    if (coverPath != null && coverPath!.isNotEmpty) {
+      bg = SongArtwork(artPath: coverPath, borderRadius: 0, accentColor: colors.accent);
+    } else if (songs.length >= 4) {
+      bg = GridView.count(
         crossAxisCount: 2,
-        children: arts
-            .map(
-              (p) => Image.file(
-                File(p),
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => _fallback(accent),
-              ),
-            )
+        padding: EdgeInsets.zero,
+        physics: const NeverScrollableScrollPhysics(),
+        children: songs
+            .take(4)
+            .map((s) => SongArtwork.fromSong(s, borderRadius: 0, accentColor: colors.accent))
             .toList(),
+      );
+    } else {
+      bg = Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [colors.accent, colors.secondaryAccent],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+        ),
+        child: Center(
+          child: FaIcon(
+            icon ?? FontAwesomeIcons.listUl,
+            size: 56,
+            color: Colors.white.withValues(alpha: 0.8),
+          ),
+        ),
       );
     }
 
-    // Fallback gradient with icon
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [accent.withAlpha(180), accent.withAlpha(80)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        bg,
+        Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Colors.black.withValues(alpha: 0.25),
+                Colors.black.withValues(alpha: 0.65),
+              ],
+            ),
+          ),
         ),
-      ),
-      child: Center(
-        child: FaIcon(
-          icon ?? FontAwesomeIcons.list,
-          size: 64,
-          color: Colors.white.withAlpha(200),
-        ),
-      ),
+      ],
     );
   }
-
-  Widget _fallback(Color accent) => Container(color: accent.withAlpha(60));
 }

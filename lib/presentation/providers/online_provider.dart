@@ -4,13 +4,90 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/utils/notification_service.dart';
 import '../../domain/entities/online_playlist.dart';
 import '../../domain/entities/song.dart';
 import '../../domain/repositories/online_music_repository.dart';
 import 'di_providers.dart';
+import 'error_log_provider.dart';
 import 'library_provider.dart';
 
 export '../../domain/entities/online_playlist.dart';
+
+// ── Download Task Metadata ───────────────────────────────────────────────────
+
+enum DownloadTaskStatus { queued, downloading, completed, failed }
+
+class DownloadTaskInfo {
+  final Song song;
+  final String videoId;
+  final DownloadTaskStatus status;
+  final double progress;
+  final String speedLabel;
+  final String etaLabel;
+  final String? errorMessage;
+
+  const DownloadTaskInfo({
+    required this.song,
+    required this.videoId,
+    required this.status,
+    this.progress = 0.0,
+    this.speedLabel = '0 KB/s',
+    this.etaLabel = '--:--',
+    this.errorMessage,
+  });
+
+  DownloadTaskInfo copyWith({
+    DownloadTaskStatus? status,
+    double? progress,
+    String? speedLabel,
+    String? etaLabel,
+    String? errorMessage,
+    bool clearError = false,
+  }) {
+    return DownloadTaskInfo(
+      song: song,
+      videoId: videoId,
+      status: status ?? this.status,
+      progress: progress ?? this.progress,
+      speedLabel: speedLabel ?? this.speedLabel,
+      etaLabel: etaLabel ?? this.etaLabel,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+    );
+  }
+}
+
+class DownloadTasksNotifier extends Notifier<Map<String, DownloadTaskInfo>> {
+  @override
+  Map<String, DownloadTaskInfo> build() => {};
+
+  void put(DownloadTaskInfo info) {
+    state = {...state, info.videoId: info};
+  }
+
+  void update(String videoId, DownloadTaskInfo Function(DownloadTaskInfo current) fn) {
+    final current = state[videoId];
+    if (current == null) return;
+    state = {...state, videoId: fn(current)};
+  }
+
+  void remove(String videoId) {
+    if (!state.containsKey(videoId)) return;
+    final next = Map<String, DownloadTaskInfo>.from(state)..remove(videoId);
+    state = next;
+  }
+
+  void clearCompleted() {
+    final next = Map<String, DownloadTaskInfo>.from(state)
+      ..removeWhere((_, v) => v.status == DownloadTaskStatus.completed);
+    state = next;
+  }
+}
+
+final downloadTasksProvider =
+    NotifierProvider<DownloadTasksNotifier, Map<String, DownloadTaskInfo>>(
+      DownloadTasksNotifier.new,
+    );
 
 // ── YouTube Search Notifier ──────────────────────────────────────────────────
 
@@ -41,6 +118,8 @@ final youtubeSearchProvider =
 // ── Download Queue Notifier ──────────────────────────────────────────────────
 
 class DownloadQueueNotifier extends Notifier<Map<String, double>> {
+  static const int maxConcurrentDownloads = 3;
+
   final List<Song> _downloadQueue = [];
   final Set<String> _activeDownloads = {};
   final Map<String, DownloadCancelToken> _cancelTokens = {};
@@ -58,6 +137,12 @@ class DownloadQueueNotifier extends Notifier<Map<String, double>> {
   bool isQueued(String videoId) => state[videoId] == -1.0;
   String getSpeed(String videoId) => _speeds[videoId] ?? '0 KB/s';
   String getEta(String videoId) => _etas[videoId] ?? '--:--';
+
+  bool isCompleted(String videoId) =>
+      ref.read(downloadTasksProvider)[videoId]?.status == DownloadTaskStatus.completed;
+
+  bool isFailed(String videoId) =>
+      ref.read(downloadTasksProvider)[videoId]?.status == DownloadTaskStatus.failed;
 
   Future<void> _loadQueue() async {
     try {
@@ -82,26 +167,64 @@ class DownloadQueueNotifier extends Notifier<Map<String, double>> {
     } catch (_) {}
   }
 
+  String _extractVideoId(Song song) => song.filePath.replaceFirst('youtube://', '');
+
   void _enqueue(Song song) {
-    final videoId = song.filePath.replaceFirst('youtube://', '');
+    final videoId = _extractVideoId(song);
     if (state.containsKey(videoId)) return;
 
-    if (_activeDownloads.length < 3) {
+    final tasks = ref.read(downloadTasksProvider.notifier);
+    if (_activeDownloads.length < maxConcurrentDownloads) {
       _activeDownloads.add(videoId);
       state = {...state, videoId: 0.0};
-      _startDownload(song);
+      tasks.put(
+        DownloadTaskInfo(
+          song: song,
+          videoId: videoId,
+          status: DownloadTaskStatus.downloading,
+          progress: 0.0,
+        ),
+      );
+      unawaited(_startDownload(song));
     } else {
       _downloadQueue.add(song);
       state = {...state, videoId: -1.0};
-      _saveQueue();
+      tasks.put(
+        DownloadTaskInfo(
+          song: song,
+          videoId: videoId,
+          status: DownloadTaskStatus.queued,
+          progress: -1.0,
+        ),
+      );
+      unawaited(_saveQueue());
     }
   }
 
   Future<bool> download(Song song, [WidgetRef? widgetRef]) async {
-    final videoId = song.filePath.replaceFirst('youtube://', '');
+    final videoId = _extractVideoId(song);
     if (state.containsKey(videoId)) return false;
     _enqueue(song);
     return true;
+  }
+
+  void retry(String videoId) {
+    final info = ref.read(downloadTasksProvider)[videoId];
+    if (info == null) return;
+    ref.read(downloadTasksProvider.notifier).remove(videoId);
+    _enqueue(info.song);
+  }
+
+  void dismissTask(String videoId) {
+    if (state.containsKey(videoId)) {
+      cancel(videoId);
+      return;
+    }
+    ref.read(downloadTasksProvider.notifier).remove(videoId);
+  }
+
+  void clearCompleted() {
+    ref.read(downloadTasksProvider.notifier).clearCompleted();
   }
 
   void cancel(String videoId) {
@@ -113,14 +236,17 @@ class DownloadQueueNotifier extends Notifier<Map<String, double>> {
     if (ref.mounted) {
       final updated = Map<String, double>.from(state)..remove(videoId);
       state = updated;
+      ref.read(downloadTasksProvider.notifier).remove(videoId);
     }
-    _saveQueue();
+    unawaited(_saveQueue());
   }
 
   Future<void> _startDownload(Song song) async {
-    final videoId = song.filePath.replaceFirst('youtube://', '');
+    final videoId = _extractVideoId(song);
     final token = DownloadCancelToken();
     _cancelTokens[videoId] = token;
+    var succeeded = false;
+    Object? failure;
 
     try {
       final repo = ref.read(onlineMusicRepositoryProvider);
@@ -128,15 +254,28 @@ class DownloadQueueNotifier extends Notifier<Map<String, double>> {
         song,
         cancelToken: token,
         onProgress: (p) {
+          if (token.isCancelled) return;
           _speeds[videoId] = p.speedLabel;
           _etas[videoId] = p.etaLabel;
           if (ref.mounted) {
             state = {...state, videoId: p.progress};
+            ref
+                .read(downloadTasksProvider.notifier)
+                .update(
+                  videoId,
+                  (cur) => cur.copyWith(
+                    status: DownloadTaskStatus.downloading,
+                    progress: p.progress,
+                    speedLabel: p.speedLabel,
+                    etaLabel: p.etaLabel,
+                  ),
+                );
           }
         },
       );
-    } catch (_) {
-      // Handled gracefully; surfaced in Phase 8 Download Manager
+      succeeded = !token.isCancelled;
+    } catch (e) {
+      failure = e;
     } finally {
       _cancelTokens.remove(videoId);
       _speeds.remove(videoId);
@@ -146,17 +285,58 @@ class DownloadQueueNotifier extends Notifier<Map<String, double>> {
       if (ref.mounted) {
         final updated = Map<String, double>.from(state)..remove(videoId);
         state = updated;
-        ref.invalidate(libraryProvider);
+
+        final tasks = ref.read(downloadTasksProvider.notifier);
+        if (token.isCancelled) {
+          tasks.remove(videoId);
+        } else if (succeeded) {
+          tasks.put(
+            DownloadTaskInfo(
+              song: song,
+              videoId: videoId,
+              status: DownloadTaskStatus.completed,
+              progress: 1.0,
+            ),
+          );
+          unawaited(NotificationService.instance.showDownloadComplete(song.title));
+          ref.invalidate(libraryProvider);
+        } else {
+          final msg = failure?.toString() ?? 'Unknown download error';
+          tasks.put(
+            DownloadTaskInfo(
+              song: song,
+              videoId: videoId,
+              status: DownloadTaskStatus.failed,
+              progress: 0.0,
+              errorMessage: msg,
+            ),
+          );
+          try {
+            ref
+                .read(errorLogProvider.notifier)
+                .logError('Download failed: ${song.title}', details: msg);
+          } catch (_) {
+            // Safe in isolated unit tests where audioHandlerProvider isn't overridden.
+          }
+        }
       }
 
-      if (_downloadQueue.isNotEmpty) {
+      if (_downloadQueue.isNotEmpty && ref.mounted) {
         final nextSong = _downloadQueue.removeAt(0);
-        final nextVideoId = nextSong.filePath.replaceFirst('youtube://', '');
+        final nextVideoId = _extractVideoId(nextSong);
         _activeDownloads.add(nextVideoId);
-        if (ref.mounted) {
-          state = {...state, nextVideoId: 0.0};
-        }
-        _saveQueue();
+        state = {...state, nextVideoId: 0.0};
+        ref
+            .read(downloadTasksProvider.notifier)
+            .put(
+              DownloadTaskInfo(
+                song: nextSong,
+                videoId: nextVideoId,
+                status: DownloadTaskStatus.downloading,
+                progress: 0.0,
+              ),
+            );
+        unawaited(_saveQueue());
         unawaited(_startDownload(nextSong));
       }
     }

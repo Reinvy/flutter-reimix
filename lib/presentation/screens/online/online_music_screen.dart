@@ -1,18 +1,27 @@
-import 'dart:ui';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 
-import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_dimensions.dart';
 import '../../../core/constants/app_text_styles.dart';
+import '../../../core/l10n/app_localizations.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/mood_theme.dart';
+import '../../../core/utils/duration_formatter.dart';
 import '../../../domain/entities/song.dart';
 import '../../providers/mood_provider.dart';
-import '../../providers/player_provider.dart';
 import '../../providers/online_provider.dart';
+import '../../providers/player_provider.dart';
+import '../../widgets/ambient_mood_background.dart';
 import '../../widgets/glassmorphic_card.dart';
+import '../../widgets/reimix_bottom_sheet.dart';
+import '../../widgets/reimix_empty_state.dart';
+import '../../widgets/reimix_section_header.dart';
+import '../../widgets/reimix_snackbar.dart';
+import '../../widgets/song_artwork.dart';
+import '../../widgets/song_list_tile.dart';
 
 class OnlineMusicScreen extends ConsumerStatefulWidget {
   const OnlineMusicScreen({super.key});
@@ -24,16 +33,16 @@ class OnlineMusicScreen extends ConsumerStatefulWidget {
 class _OnlineMusicScreenState extends ConsumerState<OnlineMusicScreen> {
   late final TextEditingController _ctrl;
   late final FocusNode _focus;
+  Timer? _suggestDebounce;
   int _selectedTab = 0; // 0: Songs, 1: Playlists
 
   @override
   void initState() {
     super.initState();
     _ctrl = TextEditingController();
-    _focus = FocusNode();
-    _focus.addListener(() {
-      setState(() {});
-    });
+    _focus = FocusNode()..addListener(() => setState(() {}));
+
+    // Lazy-load trending only when the user visits the Online tab.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final trending = ref.read(youtubeTrendingProvider);
@@ -45,35 +54,66 @@ class _OnlineMusicScreenState extends ConsumerState<OnlineMusicScreen> {
 
   @override
   void dispose() {
+    _suggestDebounce?.cancel();
     _ctrl.dispose();
     _focus.dispose();
     super.dispose();
   }
 
+  void _onQueryChanged(String val) {
+    setState(() {});
+    _suggestDebounce?.cancel();
+    if (val.trim().isEmpty) {
+      ref.read(onlineSuggestProvider.notifier).clear();
+      return;
+    }
+    _suggestDebounce = Timer(const Duration(milliseconds: 250), () {
+      if (!mounted) return;
+      ref.read(onlineSuggestProvider.notifier).fetchSuggestions(val);
+    });
+  }
+
   void _triggerSearch(String query) {
-    _ctrl.text = query;
+    final clean = query.trim();
+    if (clean.isEmpty) return;
+    _suggestDebounce?.cancel();
+    _ctrl.text = clean;
     _focus.unfocus();
+    setState(() {});
     ref.read(onlineSuggestProvider.notifier).clear();
-    ref.read(youtubeSearchProvider.notifier).search(query);
-    ref.read(youtubePlaylistSearchProvider.notifier).search(query);
-    ref.read(onlineRecentsProvider.notifier).add(query);
+    ref.read(youtubeSearchProvider.notifier).search(clean);
+    ref.read(youtubePlaylistSearchProvider.notifier).search(clean);
+    ref.read(onlineRecentsProvider.notifier).add(clean);
+  }
+
+  void _clearSearch() {
+    _suggestDebounce?.cancel();
+    _ctrl.clear();
+    setState(() {});
+    ref.read(youtubeSearchProvider.notifier).search('');
+    ref.read(youtubePlaylistSearchProvider.notifier).clear();
+    ref.read(onlineSuggestProvider.notifier).clear();
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bgColor = isDark ? AppColorsDark.background : AppColorsLight.background;
-    final textColor = isDark ? AppColorsDark.onBackground : AppColorsLight.onBackground;
-    final subtextColor = isDark ? AppColorsDark.subtext : AppColorsLight.subtext;
-    final searchAsync = ref.watch(youtubeSearchProvider);
-    final recents = ref.watch(onlineRecentsProvider).value ?? [];
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
     final activeMood = ref.watch(moodProvider);
-    final moodColors = MoodTheme.of(activeMood);
-    final query = _ctrl.text.trim();
+    final tasks = ref.watch(downloadTasksProvider);
+    final badgeCount = tasks.values
+        .where(
+          (t) =>
+              t.status == DownloadTaskStatus.downloading ||
+              t.status == DownloadTaskStatus.queued ||
+              t.status == DownloadTaskStatus.failed,
+        )
+        .length;
+    final hasFailed = tasks.values.any((t) => t.status == DownloadTaskStatus.failed);
 
-    final suggestionsAsync = ref.watch(onlineSuggestProvider);
-    final ytSuggestions = suggestionsAsync.value ?? [];
-    final trendingAsync = ref.watch(youtubeTrendingProvider);
+    final query = _ctrl.text.trim();
+    final recents = ref.watch(onlineRecentsProvider).value ?? [];
+    final ytSuggestions = ref.watch(onlineSuggestProvider).value ?? [];
 
     final filteredRecents = recents
         .where((q) => q.toLowerCase().contains(query.toLowerCase()))
@@ -88,956 +128,1233 @@ class _OnlineMusicScreenState extends ConsumerState<OnlineMusicScreen> {
     }
 
     return Scaffold(
-      backgroundColor: bgColor,
-      body: SafeArea(
-        child: Column(
-          children: [
-            // ── Search bar ──────────────────────────────────────────────────
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppDimensions.screenPaddingH,
-                AppDimensions.sp16,
-                AppDimensions.screenPaddingH,
-                AppDimensions.sp8,
+      body: AmbientMoodBackground(
+        mood: activeMood,
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              // ── Header with Download Manager button ────────────────────────
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppDimensions.screenPaddingH,
+                  AppDimensions.sp16,
+                  AppDimensions.screenPaddingH,
+                  AppDimensions.sp8,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            l10n.navOnline,
+                            style: AppTextStyles.headlineMedium(color: colors.textPrimary)
+                                .copyWith(fontWeight: FontWeight.w800),
+                          ),
+                          Text(
+                            l10n.onlineEmptyHint,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTextStyles.bodySmall(color: colors.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: AppDimensions.sp12),
+                    _DownloadManagerButton(
+                      count: badgeCount,
+                      hasFailed: hasFailed,
+                      onTap: () => _showDownloadManagerSheet(context),
+                    ),
+                  ],
+                ),
               ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _ctrl,
-                      focusNode: _focus,
-                      decoration: InputDecoration(
-                        hintText: 'Search YouTube Music…',
-                        prefixIcon: const Center(
-                          widthFactor: 1,
-                          heightFactor: 1,
-                          child: FaIcon(FontAwesomeIcons.earthAmericas, size: 16),
-                        ),
-                        suffixIcon: _ctrl.text.isNotEmpty
-                            ? IconButton(
-                                icon: const FaIcon(FontAwesomeIcons.xmark, size: 16),
-                                onPressed: () {
-                                  setState(() {
-                                    _ctrl.clear();
-                                  });
-                                  ref.read(youtubeSearchProvider.notifier).search('');
-                                  ref.read(youtubePlaylistSearchProvider.notifier).clear();
-                                  ref.read(onlineSuggestProvider.notifier).clear();
-                                },
-                              )
-                            : null,
-                        filled: true,
-                        fillColor: isDark ? AppColorsDark.surface : AppColorsLight.surface,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(AppDimensions.radiusCard),
-                          borderSide: BorderSide.none,
+
+              // ── Search bar ──────────────────────────────────────────────────
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppDimensions.screenPaddingH,
+                  AppDimensions.sp8,
+                  AppDimensions.screenPaddingH,
+                  AppDimensions.sp12,
+                ),
+                child: GlassmorphicCard(
+                  borderRadius: 18,
+                  enableBlur: false,
+                  padding: EdgeInsets.zero,
+                  child: TextField(
+                    controller: _ctrl,
+                    focusNode: _focus,
+                    style: AppTextStyles.bodyMedium(color: colors.textPrimary),
+                    decoration: InputDecoration(
+                      hintText: l10n.onlineSearchHint,
+                      hintStyle: AppTextStyles.bodyMedium(color: colors.textSecondary),
+                      prefixIcon: Center(
+                        widthFactor: 1,
+                        heightFactor: 1,
+                        child: FaIcon(
+                          FontAwesomeIcons.earthAmericas,
+                          size: 16,
+                          color: colors.accent,
                         ),
                       ),
-                      onChanged: (val) {
-                        setState(() {}); // trigger suffix icon show/hide
-                        ref.read(onlineSuggestProvider.notifier).fetchSuggestions(val);
-                      },
-                      onSubmitted: (q) {
-                        _triggerSearch(q);
-                      },
-                      textInputAction: TextInputAction.search,
+                      suffixIcon: _ctrl.text.isNotEmpty
+                          ? IconButton(
+                              tooltip: l10n.clear,
+                              icon: FaIcon(
+                                FontAwesomeIcons.xmark,
+                                size: 15,
+                                color: colors.textSecondary,
+                              ),
+                              onPressed: _clearSearch,
+                            )
+                          : null,
+                      border: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: AppDimensions.sp16,
+                        vertical: AppDimensions.sp12,
+                      ),
+                    ),
+                    onChanged: _onQueryChanged,
+                    onSubmitted: _triggerSearch,
+                    textInputAction: TextInputAction.search,
+                  ),
+                ),
+              ),
+
+              // ── Main Content ───────────────────────────────────────────────
+              Expanded(
+                child: _focus.hasFocus && query.isNotEmpty
+                    ? _buildSuggestionsList(combinedSuggestions, filteredRecents, colors)
+                    : (query.isEmpty
+                        ? _buildExploreView(recents, colors)
+                        : _buildSearchResultsView(query, colors)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildExploreView(List<String> recents, ReimixThemeColors colors) {
+    final l10n = context.l10n;
+    final trendingAsync = ref.watch(youtubeTrendingProvider);
+
+    final radioCards = [
+      (
+        l10n.moodName(MoodType.calm),
+        'Calm lofi study music',
+        FontAwesomeIcons.mugHot,
+        MoodTheme.of(MoodType.calm),
+      ),
+      (
+        l10n.moodName(MoodType.sad),
+        'Sad cinematic piano background',
+        FontAwesomeIcons.cloudRain,
+        MoodTheme.of(MoodType.sad),
+      ),
+      (
+        l10n.moodName(MoodType.energetic),
+        'Upbeat electronic workout music',
+        FontAwesomeIcons.bolt,
+        MoodTheme.of(MoodType.energetic),
+      ),
+      (
+        l10n.moodName(MoodType.night),
+        'Late night synthwave beats',
+        FontAwesomeIcons.moon,
+        MoodTheme.of(MoodType.night),
+      ),
+      (
+        l10n.moodName(MoodType.focus),
+        'Deep focus ambient instrumental',
+        FontAwesomeIcons.brain,
+        MoodTheme.of(MoodType.focus),
+      ),
+    ];
+
+    final genrePills = const [
+      ('Lo-Fi', 'lofi hip hop chill beats'),
+      ('Acoustic', 'acoustic indie chill covers'),
+      ('City Pop', 'japanese city pop classics'),
+      ('Jazz Cafe', 'jazz cafe coffee shop music'),
+      ('Piano', 'relaxing solo piano music'),
+      ('Synthwave', 'retro synthwave chillwave'),
+    ];
+
+    return RefreshIndicator(
+      color: colors.accent,
+      onRefresh: () => ref.read(youtubeTrendingProvider.notifier).fetchTrending(),
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+        padding: const EdgeInsets.only(bottom: 180),
+        children: [
+          ReimixSectionHeader(
+            title: l10n.exploreMoodsOnline,
+            padding: const EdgeInsets.fromLTRB(
+              AppDimensions.screenPaddingH,
+              AppDimensions.sp8,
+              AppDimensions.screenPaddingH,
+              AppDimensions.sp12,
+            ),
+          ),
+          SizedBox(
+            height: 112,
+            child: ListView.builder(
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
+              itemCount: radioCards.length,
+              itemBuilder: (_, idx) {
+                final (label, query, icon, moodTheme) = radioCards[idx];
+                return Padding(
+                  padding: EdgeInsets.only(right: idx == radioCards.length - 1 ? 0 : 12),
+                  child: _MoodRadioCard(
+                    label: label,
+                    icon: icon,
+                    gradientColors: [moodTheme.orbPrimary, moodTheme.accent],
+                    onTap: () => _triggerSearch(query),
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: AppDimensions.sp12),
+          SizedBox(
+            height: 38,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
+              itemCount: genrePills.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (_, idx) {
+                final (label, q) = genrePills[idx];
+                return ActionChip(
+                  avatar: FaIcon(FontAwesomeIcons.radio, size: 12, color: colors.accent),
+                  label: Text(
+                    label,
+                    style: AppTextStyles.labelSmall(color: colors.textPrimary)
+                        .copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  backgroundColor: colors.glassFill,
+                  side: BorderSide(color: colors.glassBorder),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                  onPressed: () => _triggerSearch(q),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: AppDimensions.sp12),
+          ReimixSectionHeader(
+            title: l10n.trendingMusic,
+            actionLabel: l10n.retry,
+            onAction: () => ref.read(youtubeTrendingProvider.notifier).fetchTrending(),
+          ),
+          _buildTrendingSection(trendingAsync, colors),
+          if (recents.isNotEmpty) ...[
+            const SizedBox(height: AppDimensions.sp12),
+            ReimixSectionHeader(
+              title: l10n.recentSearches,
+              actionLabel: l10n.clear,
+              onAction: () => ref.read(onlineRecentsProvider.notifier).clear(),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
+              child: Wrap(
+                spacing: AppDimensions.sp8,
+                runSpacing: AppDimensions.sp8,
+                children: recents
+                    .map(
+                      (q) => InputChip(
+                        label: Text(q),
+                        backgroundColor: colors.glassFill,
+                        side: BorderSide(color: colors.glassBorder),
+                        onPressed: () => _triggerSearch(q),
+                        onDeleted: () => ref.read(onlineRecentsProvider.notifier).remove(q),
+                        deleteIcon: FaIcon(
+                          FontAwesomeIcons.xmark,
+                          size: 11,
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                    )
+                    .toList(),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTrendingSection(AsyncValue<List<Song>> trendingAsync, ReimixThemeColors colors) {
+    final l10n = context.l10n;
+    return trendingAsync.when(
+      loading: () => const SizedBox(
+        height: 204,
+        child: Center(child: CircularProgressIndicator()),
+      ),
+      error: (_, _) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
+        child: GlassmorphicCard(
+          enableBlur: false,
+          borderRadius: 20,
+          padding: const EdgeInsets.all(AppDimensions.sp20),
+          child: Row(
+            children: [
+              FaIcon(FontAwesomeIcons.wifi, size: 22, color: colors.accent),
+              const SizedBox(width: AppDimensions.sp12),
+              Expanded(
+                child: Text(
+                  l10n.onlineLoadError,
+                  style: AppTextStyles.bodySmall(color: colors.textSecondary),
+                ),
+              ),
+              const SizedBox(width: AppDimensions.sp8),
+              FilledButton(
+                onPressed: () => ref.read(youtubeTrendingProvider.notifier).fetchTrending(),
+                style: FilledButton.styleFrom(
+                  backgroundColor: colors.accent,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+                child: Text(l10n.retry),
+              ),
+            ],
+          ),
+        ),
+      ),
+      data: (songs) {
+        if (songs.isEmpty) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
+            child: GlassmorphicCard(
+              enableBlur: false,
+              borderRadius: 20,
+              padding: const EdgeInsets.all(AppDimensions.sp20),
+              child: Row(
+                children: [
+                  FaIcon(FontAwesomeIcons.earthAmericas, size: 20, color: colors.accent),
+                  const SizedBox(width: AppDimensions.sp12),
+                  Expanded(
+                    child: Text(
+                      l10n.onlineEmptyHint,
+                      style: AppTextStyles.bodySmall(color: colors.textSecondary),
                     ),
                   ),
                 ],
               ),
             ),
-
-            // ── Content area ─────────────────────────────────────────────────
-            Expanded(
-              child: _focus.hasFocus && query.isNotEmpty
-                  ? _buildSuggestionsList(combinedSuggestions, filteredRecents, moodColors.accent)
-                  : (query.isEmpty
-                      ? _buildQuickLinksAndHistory(recents, moodColors, trendingAsync)
-                      : Column(
-                          children: [
-                            _buildTabBar(moodColors.accent, textColor),
-                            Expanded(
-                              child: _selectedTab == 0
-                                  ? searchAsync.when(
-                                      loading: () => const Center(child: CircularProgressIndicator()),
-                                      error: (err, _) => Center(
-                                        child: Text(
-                                          'Error loading online streams.\nPlease check your connection.',
-                                          textAlign: TextAlign.center,
-                                          style: AppTextStyles.bodyMedium(color: subtextColor),
-                                        ),
-                                      ),
-                                      data: (results) {
-                                        if (results.isEmpty) {
-                                          return _buildNoResults(query, isDark);
-                                        }
-                                        return _buildResultsList(results);
-                                      },
-                                    )
-                                  : ref.watch(youtubePlaylistSearchProvider).when(
-                                      loading: () => const Center(child: CircularProgressIndicator()),
-                                      error: (err, _) => Center(
-                                        child: Text(
-                                          'Error loading playlists.\nPlease check your connection.',
-                                          textAlign: TextAlign.center,
-                                          style: AppTextStyles.bodyMedium(color: subtextColor),
-                                        ),
-                                      ),
-                                      data: (playlists) {
-                                        if (playlists.isEmpty) {
-                                          return _buildNoResults(query, isDark);
-                                        }
-                                        return _buildPlaylistResultsList(
-                                          playlists,
-                                          moodColors.accent,
-                                          isDark ? AppColorsDark.surface : AppColorsLight.surface,
-                                          textColor,
-                                          subtextColor,
-                                          isDark,
-                                        );
-                                      },
-                                    ),
-                            ),
-                          ],
-                        )),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildQuickLinksAndHistory(
-    List<String> recents,
-    MoodColors moodColors,
-    AsyncValue<List<Song>> trendingAsync,
-  ) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final textColor = isDark ? AppColorsDark.onBackground : AppColorsLight.onBackground;
-    final subtextColor = isDark ? AppColorsDark.subtext : AppColorsLight.subtext;
-
-    return ListView(
-      physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
-      children: [
-        const SizedBox(height: AppDimensions.sp12),
-        Text(
-          'Explore Moods Online',
-          style: AppTextStyles.titleMedium(color: moodColors.accent).copyWith(fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: AppDimensions.sp12),
-        // Horizontal Carousel of Mood Cards
-        SizedBox(
-          height: 105,
-          child: ListView(
+          );
+        }
+        return SizedBox(
+          height: 214,
+          child: ListView.builder(
             scrollDirection: Axis.horizontal,
             physics: const BouncingScrollPhysics(),
-            children: [
-              _buildMoodCard(
-                title: 'Calm',
-                query: 'Calm lofi study music',
-                icon: FontAwesomeIcons.mugHot,
-                colors: [const Color(0xFFFFD1DC), const Color(0xFFFFB7C5)],
-              ),
-              _buildMoodCard(
-                title: 'Sad',
-                query: 'Sad cinematic piano background',
-                icon: FontAwesomeIcons.cloudRain,
-                colors: [const Color(0xFFC5D3E8), const Color(0xFF8DA8FF)],
-              ),
-              _buildMoodCard(
-                title: 'Energetic',
-                query: 'Upbeat electronic gym workout music',
-                icon: FontAwesomeIcons.bolt,
-                colors: [const Color(0xFFFFCC80), const Color(0xFFFF7043)],
-              ),
-              _buildMoodCard(
-                title: 'Night',
-                query: 'Late night synthwave beats',
-                icon: FontAwesomeIcons.moon,
-                colors: [const Color(0xFFD1C4E9), const Color(0xFF9B8EC4)],
-              ),
-              _buildMoodCard(
-                title: 'Focus',
-                query: 'Deep focus binaural alpha waves',
-                icon: FontAwesomeIcons.brain,
-                colors: [const Color(0xFFA5D6A7), const Color(0xFF5BAF7A)],
-              ),
-            ],
-          ),
-        ),
-
-        const SizedBox(height: AppDimensions.sp24),
-        _buildTrendingSection(trendingAsync, moodColors.accent, textColor, subtextColor),
-
-        const SizedBox(height: AppDimensions.sp24),
-        if (recents.isNotEmpty) ...[
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('Recent Searches', style: AppTextStyles.labelMedium(color: subtextColor)),
-              TextButton(
-                onPressed: () => ref.read(onlineRecentsProvider.notifier).clear(),
-                child: Text('Clear', style: TextStyle(color: moodColors.accent)),
-              ),
-            ],
-          ),
-          Wrap(
-            spacing: AppDimensions.sp8,
-            runSpacing: AppDimensions.sp8,
-            children: recents
-                .map(
-                  (q) => InputChip(
-                    label: Text(q),
-                    onPressed: () => _triggerSearch(q),
-                    onDeleted: () => ref.read(onlineRecentsProvider.notifier).remove(q),
-                    deleteIcon: const FaIcon(FontAwesomeIcons.xmark, size: 12),
-                  ),
-                )
-                .toList(),
-          ),
-        ] else
-          Center(
-            child: Padding(
-              padding: const EdgeInsets.only(top: 48.0),
-              child: Column(
-                children: [
-                  FaIcon(FontAwesomeIcons.earthAmericas, size: 48, color: subtextColor.withValues(alpha: 0.3)),
-                  const SizedBox(height: AppDimensions.sp12),
-                  Text(
-                    'Search YouTube to stream and download tracks',
-                    textAlign: TextAlign.center,
-                    style: AppTextStyles.bodyMedium(color: subtextColor),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        const SizedBox(height: 180),
-      ],
-    );
-  }
-
-  Widget _buildMoodCard({
-    required String title,
-    required String query,
-    required FaIconData icon,
-    required List<Color> colors,
-  }) {
-    return Container(
-      width: 110,
-      margin: const EdgeInsets.only(right: AppDimensions.sp12),
-      child: GestureDetector(
-        onTap: () => _triggerSearch(query),
-        child: GlassmorphicCard(
-          borderRadius: 20,
-          child: Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: colors,
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Stack(
-              children: [
-                Positioned(
-                  right: -8,
-                  bottom: -8,
-                  child: FaIcon(
-                    icon,
-                    size: 44,
-                    color: Colors.white.withValues(alpha: 0.25),
-                  ),
+            padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
+            itemCount: songs.length,
+            itemBuilder: (_, idx) {
+              final song = songs[idx];
+              return Padding(
+                padding: EdgeInsets.only(right: idx == songs.length - 1 ? 0 : 12),
+                child: _TrendingCard(
+                  song: song,
+                  colors: colors,
+                  onTap: () => ref
+                      .read(playerProvider.notifier)
+                      .play(song, queue: songs, index: idx),
+                  onDownload: () => _handleDownloadTap(song),
                 ),
-                Padding(
-                  padding: const EdgeInsets.all(AppDimensions.sp12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      FaIcon(icon, size: 18, color: Colors.white),
-                      Text(
-                        title,
-                        style: AppTextStyles.titleMedium(color: Colors.white).copyWith(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 14,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+              );
+            },
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildResultsList(List<Song> songs) {
-    final activeMood = ref.watch(moodProvider);
-    final moodAccent = MoodTheme.of(activeMood).accent;
-    final isPlaying = ref.watch(playerProvider).currentSong;
-
-    return ListView.builder(
-      physics: const BouncingScrollPhysics(),
-      itemCount: songs.length + 1,
-      itemBuilder: (context, index) {
-        if (index == songs.length) {
-          return const SizedBox(height: 180); // Bottom spacer
-        }
-        final s = songs[index];
-        final isSongPlaying = isPlaying != null && isPlaying.filePath == s.filePath;
-
-        return _buildOnlineSongTile(s, isSongPlaying, moodAccent);
-      },
-    );
-  }
-
-  Widget _buildOnlineSongTile(Song s, bool isSongPlaying, Color moodAccent) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final textColor = isDark ? AppColorsDark.onBackground : AppColorsLight.onBackground;
-    final subtextColor = isDark ? AppColorsDark.subtext : AppColorsLight.subtext;
-    final videoId = s.filePath.replaceFirst('youtube://', '');
-    final downloads = ref.watch(downloadQueueProvider);
-    final isDownloading = downloads.containsKey(videoId);
-    final downloadProgress = downloads[videoId] ?? 0.0;
-
-    final downloadNotifier = ref.read(downloadQueueProvider.notifier);
-    final isQueued = downloadNotifier.isQueued(videoId);
-    final speed = downloadNotifier.getSpeed(videoId);
-    final eta = downloadNotifier.getEta(videoId);
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppDimensions.screenPaddingH,
-        vertical: AppDimensions.sp8,
-      ),
-      child: GlassmorphicCard(
-        borderRadius: AppDimensions.sp12,
-        child: ListTile(
-          onTap: () {
-            ref.read(playerProvider.notifier).play(s);
-          },
-          leading: ClipRRect(
-            borderRadius: BorderRadius.circular(AppDimensions.sp8),
-            child: SizedBox(
-              width: 48,
-              height: 48,
-              child: CachedNetworkImage(
-                imageUrl: s.albumArtPath!,
-                fit: BoxFit.cover,
-                placeholder: (_, _) => Container(
-                  color: const Color(0x3D000000),
-                  child: const Center(
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                ),
-                errorWidget: (_, _, _) => Container(
-                  color: AppColorsLight.primary,
-                  child: const Center(
-                    child: FaIcon(FontAwesomeIcons.music, color: AppColorsLight.accent, size: 16),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          title: Text(
-            s.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: AppTextStyles.titleMedium(color: isSongPlaying ? moodAccent : textColor),
-          ),
-          subtitle: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  isDownloading
-                      ? (isQueued ? 'Queued in download list…' : 'Downloading at $speed')
-                      : (s.artist ?? 'Unknown Channel'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTextStyles.bodyMedium(color: subtextColor),
-                ),
-              ),
-              const SizedBox(width: AppDimensions.sp8),
-              Text(
-                isDownloading
-                    ? (isQueued ? 'Waiting' : 'ETA: $eta')
-                    : _formatDuration(s.durationMs),
-                style: AppTextStyles.labelSmall(color: subtextColor),
-              ),
-            ],
-          ),
-          trailing: isDownloading
-              ? SizedBox(
-                  width: 36,
-                  height: 36,
-                  child: Center(
-                    child: isQueued
-                        ? FaIcon(FontAwesomeIcons.clock, size: 16, color: moodAccent)
-                        : Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              CircularProgressIndicator(
-                                value: downloadProgress,
-                                strokeWidth: 2,
-                                color: moodAccent,
-                              ),
-                              Text(
-                                '${(downloadProgress * 100).toInt()}%',
-                                style: TextStyle(
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.bold,
-                                  color: moodAccent,
-                                ),
-                              ),
-                            ],
-                          ),
-                  ),
-                )
-              : IconButton(
-                  icon: const FaIcon(FontAwesomeIcons.circleDown, size: 18),
-                  color: moodAccent.withValues(alpha: 0.85),
-                  onPressed: () async {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('Downloading "${s.title}"...'),
-                        duration: const Duration(seconds: 2),
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    );
-                    final success = await ref.read(downloadQueueProvider.notifier).download(s, ref);
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          success
-                              ? 'Queued "${s.title}" for download!'
-                              : 'Failed to download "${s.title}"',
-                        ),
-                        backgroundColor: success ? Colors.green : Colors.red,
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    );
-                  },
-                ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildNoResults(String query, bool isDark) {
-    final subtext = isDark ? AppColorsDark.subtext : AppColorsLight.subtext;
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          FaIcon(FontAwesomeIcons.faceFrown, size: 64, color: subtext.withValues(alpha: 0.3)),
-          const SizedBox(height: AppDimensions.sp12),
-          Text(
-            'No results for "$query" on YouTube',
-            textAlign: TextAlign.center,
-            style: AppTextStyles.titleMedium(color: subtext),
-          ),
-          const SizedBox(height: AppDimensions.sp8),
-          Text('Try searching with different keywords.', style: AppTextStyles.bodyMedium(color: subtext)),
-        ],
-      ),
-    );
-  }
-
-  String _formatDuration(int ms) {
-    final d = Duration(milliseconds: ms);
-    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    return '$m:$s';
-  }
-
-  Widget _buildSuggestionsList(List<String> suggestions, List<String> filteredRecents, Color moodAccent) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final textColor = isDark ? AppColorsDark.onBackground : AppColorsLight.onBackground;
-    final subtextColor = isDark ? AppColorsDark.subtext : AppColorsLight.subtext;
-
-    return ListView.builder(
-      physics: const BouncingScrollPhysics(),
-      itemCount: suggestions.length,
-      itemBuilder: (context, index) {
-        final suggestion = suggestions[index];
-        final isRecent = filteredRecents.contains(suggestion);
-
-        return ListTile(
-          onTap: () => _triggerSearch(suggestion),
-          leading: FaIcon(
-            isRecent ? FontAwesomeIcons.clockRotateLeft : FontAwesomeIcons.magnifyingGlass,
-            size: 14,
-            color: isRecent ? moodAccent : subtextColor.withValues(alpha: 0.7),
-          ),
-          title: Text(
-            suggestion,
-            style: AppTextStyles.bodyMedium(color: textColor).copyWith(
-              fontWeight: isRecent ? FontWeight.w600 : FontWeight.normal,
-            ),
-          ),
-          trailing: const FaIcon(FontAwesomeIcons.chevronRight, size: 10),
         );
       },
     );
   }
 
-  Widget _buildTabBar(Color moodAccent, Color textColor) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH, vertical: 8),
-      child: Row(
-        children: [
-          _buildTabItem(0, 'Songs', moodAccent, textColor),
-          const SizedBox(width: 12),
-          _buildTabItem(1, 'Playlists', moodAccent, textColor),
-        ],
-      ),
-    );
-  }
+  Widget _buildSearchResultsView(String query, ReimixThemeColors colors) {
+    final l10n = context.l10n;
+    final searchAsync = ref.watch(youtubeSearchProvider);
+    final playlistAsync = ref.watch(youtubePlaylistSearchProvider);
 
-  Widget _buildTabItem(int index, String label, Color moodAccent, Color textColor) {
-    final isSelected = _selectedTab == index;
-    return GestureDetector(
-      onTap: () {
-        setState(() {
-          _selectedTab = index;
-        });
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-        decoration: BoxDecoration(
-          color: isSelected ? moodAccent.withValues(alpha: 0.15) : Colors.transparent,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: isSelected ? moodAccent : Colors.grey.withValues(alpha: 0.3),
-            width: 1.5,
-          ),
-        ),
-        child: Text(
-          label,
-          style: AppTextStyles.labelMedium(color: isSelected ? moodAccent : textColor).copyWith(
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTrendingSection(AsyncValue<List<Song>> trendingAsync, Color moodAccent, Color textColor, Color subtextColor) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12.0),
-          child: Text(
-            'Trending Music',
-            style: AppTextStyles.titleMedium(color: moodAccent).copyWith(fontWeight: FontWeight.bold),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppDimensions.screenPaddingH,
+            vertical: 6,
+          ),
+          child: Row(
+            children: [
+              _SegmentChip(
+                label: l10n.songs,
+                isSelected: _selectedTab == 0,
+                colors: colors,
+                onTap: () => setState(() => _selectedTab = 0),
+              ),
+              const SizedBox(width: 8),
+              _SegmentChip(
+                label: l10n.playlists,
+                isSelected: _selectedTab == 1,
+                colors: colors,
+                onTap: () => setState(() => _selectedTab = 1),
+              ),
+            ],
           ),
         ),
-        SizedBox(
-          height: 175,
-          child: trendingAsync.when(
-            loading: () => const Center(child: CircularProgressIndicator()),
-            error: (err, _) => Center(
-              child: Text(
-                'Could not load trending music',
-                style: AppTextStyles.bodyMedium(color: subtextColor),
-              ),
-            ),
-            data: (songs) {
-              if (songs.isEmpty) {
-                return Center(
-                  child: Text(
-                    'No trending music found',
-                    style: AppTextStyles.bodyMedium(color: subtextColor),
+        Expanded(
+          child: _selectedTab == 0
+              ? searchAsync.when(
+                  loading: () => const Center(child: CircularProgressIndicator()),
+                  error: (_, _) => ReimixEmptyState(
+                    icon: FontAwesomeIcons.wifi,
+                    title: l10n.onlineLoadError,
+                    actionLabel: l10n.retry,
+                    onAction: () => _triggerSearch(query),
                   ),
-                );
-              }
-              return ListView.builder(
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
-                itemCount: songs.length,
-                itemBuilder: (ctx, idx) {
-                  final s = songs[idx];
-                  return _buildTrendingCard(s, moodAccent, textColor, subtextColor);
-                },
-              );
-            },
-          ),
+                  data: (results) {
+                    if (results.isEmpty) {
+                      return ReimixEmptyState(
+                        icon: FontAwesomeIcons.faceFrown,
+                        title: l10n.noResultsFor(query),
+                        subtitle: l10n.tryDifferentKeyword,
+                      );
+                    }
+                    return _buildResultsList(results, colors);
+                  },
+                )
+              : playlistAsync.when(
+                  loading: () => const Center(child: CircularProgressIndicator()),
+                  error: (_, _) => ReimixEmptyState(
+                    icon: FontAwesomeIcons.wifi,
+                    title: l10n.onlineLoadError,
+                    actionLabel: l10n.retry,
+                    onAction: () => _triggerSearch(query),
+                  ),
+                  data: (playlists) {
+                    if (playlists.isEmpty) {
+                      return ReimixEmptyState(
+                        icon: FontAwesomeIcons.list,
+                        title: l10n.noResultsFor(query),
+                        subtitle: l10n.tryDifferentKeyword,
+                      );
+                    }
+                    return _buildPlaylistResultsList(playlists, colors);
+                  },
+                ),
         ),
       ],
     );
   }
 
-  Widget _buildTrendingCard(Song s, Color moodAccent, Color textColor, Color subtextColor) {
-    return Container(
-      width: 130,
-      margin: const EdgeInsets.only(right: AppDimensions.sp12),
-      child: GestureDetector(
-        onTap: () {
-          ref.read(playerProvider.notifier).play(s);
-        },
+  Widget _buildResultsList(List<Song> songs, ReimixThemeColors colors) {
+    final currentPath = ref.watch(playerProvider.select((s) => s.currentSong?.filePath));
+
+    return ListView.builder(
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(
+        AppDimensions.screenPaddingH,
+        AppDimensions.sp8,
+        AppDimensions.screenPaddingH,
+        180,
+      ),
+      itemCount: songs.length,
+      itemBuilder: (_, idx) {
+        final song = songs[idx];
+        final isPlaying = currentPath == song.filePath;
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: GlassmorphicCard(
+            enableBlur: false,
+            borderRadius: 16,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            child: SongListTile(
+              song: song,
+              isPlaying: isPlaying,
+              onTap: () => ref
+                  .read(playerProvider.notifier)
+                  .play(song, queue: songs, index: idx),
+              trailing: _OnlineDownloadAction(
+                song: song,
+                colors: colors,
+                onDownload: () => _handleDownloadTap(song),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildPlaylistResultsList(List<OnlinePlaylist> playlists, ReimixThemeColors colors) {
+    final l10n = context.l10n;
+    return ListView.builder(
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(
+        AppDimensions.screenPaddingH,
+        AppDimensions.sp8,
+        AppDimensions.screenPaddingH,
+        180,
+      ),
+      itemCount: playlists.length,
+      itemBuilder: (_, idx) {
+        final p = playlists[idx];
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: GlassmorphicCard(
+            enableBlur: false,
+            borderRadius: 16,
+            padding: EdgeInsets.zero,
+            child: ListTile(
+              onTap: () => _showPlaylistSheet(p),
+              leading: SongArtwork(
+                artPath: p.thumbnailUrl,
+                size: 52,
+                borderRadius: 12,
+                fallbackIcon: FontAwesomeIcons.list,
+              ),
+              title: Text(
+                p.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyles.titleMedium(color: colors.textPrimary)
+                    .copyWith(fontWeight: FontWeight.w700),
+              ),
+              subtitle: Text(
+                l10n.songsCount(p.videoCount),
+                style: AppTextStyles.bodySmall(color: colors.textSecondary),
+              ),
+              trailing: FaIcon(
+                FontAwesomeIcons.chevronRight,
+                size: 13,
+                color: colors.textSecondary,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildSuggestionsList(
+    List<String> suggestions,
+    List<String> filteredRecents,
+    ReimixThemeColors colors,
+  ) {
+    return ListView.builder(
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.only(bottom: 180),
+      itemCount: suggestions.length,
+      itemBuilder: (_, idx) {
+        final suggestion = suggestions[idx];
+        final isRecent = filteredRecents.contains(suggestion);
+        return ListTile(
+          onTap: () => _triggerSearch(suggestion),
+          leading: FaIcon(
+            isRecent ? FontAwesomeIcons.clockRotateLeft : FontAwesomeIcons.magnifyingGlass,
+            size: 14,
+            color: isRecent ? colors.accent : colors.textSecondary,
+          ),
+          title: Text(
+            suggestion,
+            style: AppTextStyles.bodyMedium(color: colors.textPrimary).copyWith(
+              fontWeight: isRecent ? FontWeight.w700 : FontWeight.w500,
+            ),
+          ),
+          trailing: FaIcon(
+            FontAwesomeIcons.chevronRight,
+            size: 12,
+            color: colors.textSecondary,
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _handleDownloadTap(Song song) async {
+    final l10n = context.l10n;
+    final added = await ref.read(downloadQueueProvider.notifier).download(song);
+    if (!mounted) return;
+    showReimixSnackBar(
+      context,
+      added ? l10n.downloadQueued : l10n.alreadyDownloadedOrQueued,
+    );
+  }
+
+  void _showPlaylistSheet(OnlinePlaylist playlist) {
+    showReimixBottomSheet<void>(
+      context: context,
+      builder: (_) => _OnlinePlaylistDetailSheet(playlist: playlist),
+    );
+  }
+
+  void _showDownloadManagerSheet(BuildContext context) {
+    showReimixBottomSheet<void>(
+      context: context,
+      builder: (_) => const _DownloadManagerSheet(),
+    );
+  }
+}
+
+// ── Supporting Widgets ───────────────────────────────────────────────────────
+
+class _DownloadManagerButton extends StatelessWidget {
+  final int count;
+  final bool hasFailed;
+  final VoidCallback onTap;
+
+  const _DownloadManagerButton({
+    required this.count,
+    required this.hasFailed,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
+    final badgeColor = hasFailed ? Theme.of(context).colorScheme.error : colors.accent;
+
+    return Tooltip(
+      message: l10n.downloadManager,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: colors.glassFill,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: colors.glassBorder),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FaIcon(FontAwesomeIcons.download, size: 15, color: colors.accent),
+              if (count > 0) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: badgeColor,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '$count',
+                    style: AppTextStyles.numeric(fontSize: 11, color: Colors.white),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MoodRadioCard extends StatelessWidget {
+  final String label;
+  final FaIconData icon;
+  final List<Color> gradientColors;
+  final VoidCallback onTap;
+
+  const _MoodRadioCard({
+    required this.label,
+    required this.icon,
+    required this.gradientColors,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 116,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: gradientColors,
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: [
+            BoxShadow(
+              color: gradientColors.last.withValues(alpha: 0.25),
+              blurRadius: 14,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(20),
+          child: Stack(
+            children: [
+              Positioned(
+                right: -10,
+                bottom: -10,
+                child: FaIcon(
+                  icon,
+                  size: 54,
+                  color: Colors.white.withValues(alpha: 0.22),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(AppDimensions.sp12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.22),
+                        shape: BoxShape.circle,
+                      ),
+                      child: FaIcon(icon, size: 14, color: Colors.white),
+                    ),
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.titleMedium(color: Colors.white)
+                          .copyWith(fontWeight: FontWeight.w800),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TrendingCard extends StatelessWidget {
+  final Song song;
+  final ReimixThemeColors colors;
+  final VoidCallback onTap;
+  final VoidCallback onDownload;
+
+  const _TrendingCard({
+    required this.song,
+    required this.colors,
+    required this.onTap,
+    required this.onDownload,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return GestureDetector(
+      onTap: onTap,
+      child: SizedBox(
+        width: 164,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Stack(
               children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
-                  child: CachedNetworkImage(
-                    imageUrl: s.albumArtPath!,
-                    width: 130,
-                    height: 110,
-                    fit: BoxFit.cover,
-                    placeholder: (_, _) => Container(color: Colors.black12),
-                    errorWidget: (_, _, _) => Container(
-                      color: AppColorsLight.primary,
-                      child: const Center(
-                        child: FaIcon(FontAwesomeIcons.music, color: AppColorsLight.accent),
-                      ),
+                SongArtwork.fromSong(
+                  song,
+                  width: 164,
+                  height: 138,
+                  borderRadius: 18,
+                ),
+                Positioned(
+                  left: 8,
+                  bottom: 8,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      formatDuration(Duration(milliseconds: song.durationMs)),
+                      style: AppTextStyles.numeric(fontSize: 11, color: Colors.white),
                     ),
                   ),
                 ),
                 Positioned(
                   right: 8,
                   bottom: 8,
-                  child: Container(
-                    padding: const EdgeInsets.all(6),
-                    decoration: const BoxDecoration(
-                      color: Colors.black54,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const FaIcon(FontAwesomeIcons.play, size: 8, color: Colors.white),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      GestureDetector(
+                        onTap: onDownload,
+                        child: Container(
+                          width: 30,
+                          height: 30,
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.55),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Center(
+                            child: FaIcon(
+                              FontAwesomeIcons.download,
+                              size: 12,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: colors.accent,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Center(
+                          child: FaIcon(
+                            FontAwesomeIcons.play,
+                            size: 11,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Text(
-              s.title,
+              song.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: AppTextStyles.bodyMedium(color: textColor).copyWith(fontWeight: FontWeight.bold),
+              style: AppTextStyles.titleMedium(color: colors.textPrimary)
+                  .copyWith(fontWeight: FontWeight.w700, fontSize: 14),
             ),
+            const SizedBox(height: 2),
             Text(
-              s.artist ?? 'Unknown artist',
+              song.artist ?? l10n.unknownArtist,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: AppTextStyles.labelSmall(color: subtextColor),
+              style: AppTextStyles.bodySmall(color: colors.textSecondary),
             ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildPlaylistResultsList(
-    List<OnlinePlaylist> playlists,
-    Color moodAccent,
-    Color surfaceColor,
-    Color textColor,
-    Color subtextColor,
-    bool isDark,
-  ) {
-    return ListView.builder(
-      physics: const BouncingScrollPhysics(),
-      itemCount: playlists.length + 1,
-      itemBuilder: (context, index) {
-        if (index == playlists.length) {
-          return const SizedBox(height: 180);
-        }
-        final p = playlists[index];
-        return Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppDimensions.screenPaddingH,
-            vertical: AppDimensions.sp8,
-          ),
-          child: GlassmorphicCard(
-            borderRadius: AppDimensions.sp12,
-            child: ListTile(
-              onTap: () {
-                _showPlaylistDetails(p, moodAccent, surfaceColor, textColor, subtextColor, isDark);
-              },
-              leading: ClipRRect(
-                borderRadius: BorderRadius.circular(AppDimensions.sp8),
-                child: SizedBox(
-                  width: 48,
-                  height: 48,
-                  child: CachedNetworkImage(
-                    imageUrl: p.thumbnailUrl,
-                    fit: BoxFit.cover,
-                    placeholder: (_, _) => Container(color: Colors.black12),
-                    errorWidget: (_, _, _) => Container(
-                      color: AppColorsLight.primary,
-                      child: const Center(
-                        child: FaIcon(FontAwesomeIcons.list, color: AppColorsLight.accent, size: 16),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              title: Text(
-                p.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppTextStyles.titleMedium(color: textColor).copyWith(fontWeight: FontWeight.bold),
-              ),
-              subtitle: Text(
-                '${p.videoCount} songs',
-                style: AppTextStyles.bodyMedium(color: subtextColor),
-              ),
-              trailing: const FaIcon(FontAwesomeIcons.chevronRight, size: 14),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  void _showPlaylistDetails(
-    OnlinePlaylist playlist,
-    Color moodAccent,
-    Color surfaceColor,
-    Color textColor,
-    Color subtextColor,
-    bool isDark,
-  ) {
-    Navigator.push<void>(
-      context,
-      PageRouteBuilder<void>(
-        opaque: false,
-        barrierDismissible: true,
-        barrierColor: Colors.black.withValues(alpha: 0.4),
-        pageBuilder: (context, animation, secondaryAnimation) => BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
-          child: _OnlinePlaylistDetailPage(
-            playlist: playlist,
-            moodAccent: moodAccent,
-            surfaceColor: surfaceColor,
-            textColor: textColor,
-            subtextColor: subtextColor,
-            isDark: isDark,
-          ),
-        ),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(
-              begin: const Offset(0, 1),
-              end: Offset.zero,
-            ).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic)),
-            child: child,
-          );
-        },
       ),
     );
   }
 }
 
-// ── Online Playlist Details slide-up page ─────────────────────────────────────
+class _SegmentChip extends StatelessWidget {
+  final String label;
+  final bool isSelected;
+  final ReimixThemeColors colors;
+  final VoidCallback onTap;
 
-class _OnlinePlaylistDetailPage extends StatelessWidget {
-  final OnlinePlaylist playlist;
-  final Color moodAccent;
-  final Color surfaceColor;
-  final Color textColor;
-  final Color subtextColor;
-  final bool isDark;
-
-  const _OnlinePlaylistDetailPage({
-    required this.playlist,
-    required this.moodAccent,
-    required this.surfaceColor,
-    required this.textColor,
-    required this.subtextColor,
-    required this.isDark,
+  const _SegmentChip({
+    required this.label,
+    required this.isSelected,
+    required this.colors,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final borderCol = isDark ? Colors.white.withValues(alpha: 0.1) : Colors.black.withValues(alpha: 0.05);
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+        decoration: BoxDecoration(
+          color: isSelected ? colors.accent : colors.glassFill,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isSelected ? colors.accent : colors.glassBorder,
+          ),
+        ),
+        child: Text(
+          label,
+          style: AppTextStyles.labelMedium(
+            color: isSelected ? Colors.white : colors.textPrimary,
+          ).copyWith(fontWeight: FontWeight.w700),
+        ),
+      ),
+    );
+  }
+}
 
-    return Dismissible(
-      key: const ValueKey('online_playlist_detail_page'),
-      direction: DismissDirection.down,
-      onDismissed: (_) => Navigator.pop(context),
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        body: Column(
-          children: [
-            Expanded(
-              child: GestureDetector(
-                onTap: () => Navigator.pop(context),
-                child: Container(
-                  color: Colors.transparent,
+class _OnlineDownloadAction extends ConsumerWidget {
+  final Song song;
+  final ReimixThemeColors colors;
+  final VoidCallback onDownload;
+
+  const _OnlineDownloadAction({
+    required this.song,
+    required this.colors,
+    required this.onDownload,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final videoId = song.filePath.replaceFirst('youtube://', '');
+    final task = ref.watch(downloadTasksProvider.select((map) => map[videoId]));
+
+    if (task == null) {
+      return IconButton(
+        tooltip: l10n.downloadManager,
+        icon: FaIcon(FontAwesomeIcons.circleDown, size: 18, color: colors.accent),
+        onPressed: onDownload,
+      );
+    }
+
+    return switch (task.status) {
+      DownloadTaskStatus.queued => IconButton(
+          tooltip: l10n.cancel,
+          icon: FaIcon(FontAwesomeIcons.clock, size: 16, color: colors.accent),
+          onPressed: () => ref.read(downloadQueueProvider.notifier).cancel(videoId),
+        ),
+      DownloadTaskStatus.downloading => GestureDetector(
+          onTap: () => ref.read(downloadQueueProvider.notifier).cancel(videoId),
+          child: SizedBox(
+            width: 38,
+            height: 38,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                CircularProgressIndicator(
+                  value: task.progress > 0 ? task.progress : null,
+                  strokeWidth: 2.5,
+                  color: colors.accent,
+                ),
+                Text(
+                  '${(task.progress.clamp(0.0, 1.0) * 100).round()}',
+                  style: AppTextStyles.numeric(fontSize: 10, color: colors.accent),
+                ),
+              ],
+            ),
+          ),
+        ),
+      DownloadTaskStatus.completed => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: FaIcon(FontAwesomeIcons.circleCheck, size: 18, color: colors.accent),
+        ),
+      DownloadTaskStatus.failed => IconButton(
+          tooltip: l10n.retry,
+          icon: FaIcon(
+            FontAwesomeIcons.rotateRight,
+            size: 16,
+            color: Theme.of(context).colorScheme.error,
+          ),
+          onPressed: () => ref.read(downloadQueueProvider.notifier).retry(videoId),
+        ),
+    };
+  }
+}
+
+class _OnlinePlaylistDetailSheet extends ConsumerWidget {
+  final OnlinePlaylist playlist;
+
+  const _OnlinePlaylistDetailSheet({required this.playlist});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
+    final videosAsync = ref.watch(playlistVideosProvider(playlist.id));
+
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height * 0.72,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppDimensions.screenPaddingH,
+              AppDimensions.sp8,
+              AppDimensions.screenPaddingH,
+              AppDimensions.sp12,
+            ),
+            child: Row(
+              children: [
+                SongArtwork(
+                  artPath: playlist.thumbnailUrl,
+                  size: 56,
+                  borderRadius: 14,
+                  fallbackIcon: FontAwesomeIcons.list,
+                ),
+                const SizedBox(width: AppDimensions.sp12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        playlist.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyles.titleMedium(color: colors.textPrimary)
+                            .copyWith(fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        l10n.songsCount(playlist.videoCount),
+                        style: AppTextStyles.bodySmall(color: colors.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppDimensions.screenPaddingH),
+            child: SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: videosAsync.value == null || videosAsync.value!.isEmpty
+                    ? null
+                    : () {
+                        final songs = videosAsync.value!;
+                        ref
+                            .read(playerProvider.notifier)
+                            .play(songs.first, queue: songs, index: 0);
+                        Navigator.pop(context);
+                      },
+                icon: const FaIcon(FontAwesomeIcons.play, size: 12),
+                label: Text(l10n.playPlaylistQueue),
+                style: FilledButton.styleFrom(
+                  backgroundColor: colors.accent,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 ),
               ),
             ),
-            Container(
-              height: MediaQuery.of(context).size.height * 0.85,
-              decoration: BoxDecoration(
-                color: surfaceColor.withValues(alpha: 0.9),
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(AppDimensions.radiusBottomSheet),
+          ),
+          const SizedBox(height: AppDimensions.sp12),
+          const Divider(height: 1),
+          Expanded(
+            child: videosAsync.when(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (_, _) => ReimixEmptyState(
+                icon: FontAwesomeIcons.wifi,
+                title: l10n.onlineLoadError,
+                actionLabel: l10n.retry,
+                onAction: () => ref.invalidate(playlistVideosProvider(playlist.id)),
+              ),
+              data: (songs) {
+                if (songs.isEmpty) {
+                  return ReimixEmptyState(
+                    icon: FontAwesomeIcons.music,
+                    title: l10n.noMusicFound,
+                  );
+                }
+                return ListView.builder(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppDimensions.sp12,
+                    vertical: AppDimensions.sp8,
+                  ),
+                  itemCount: songs.length,
+                  itemBuilder: (_, idx) {
+                    final song = songs[idx];
+                    return SongListTile(
+                      song: song,
+                      isCompact: true,
+                      onTap: () {
+                        ref
+                            .read(playerProvider.notifier)
+                            .play(song, queue: songs, index: idx);
+                        Navigator.pop(context);
+                      },
+                      trailing: _OnlineDownloadAction(
+                        song: song,
+                        colors: colors,
+                        onDownload: () async {
+                          final added = await ref
+                              .read(downloadQueueProvider.notifier)
+                              .download(song);
+                          if (!context.mounted) return;
+                          showReimixSnackBar(
+                            context,
+                            added ? l10n.downloadQueued : l10n.alreadyDownloadedOrQueued,
+                          );
+                        },
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DownloadManagerSheet extends ConsumerWidget {
+  const _DownloadManagerSheet();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final colors = ReimixThemeColors.of(context);
+    final tasks = ref.watch(downloadTasksProvider).values.toList();
+    final hasCompleted = tasks.any((t) => t.status == DownloadTaskStatus.completed);
+
+    tasks.sort((a, b) {
+      const order = {
+        DownloadTaskStatus.downloading: 0,
+        DownloadTaskStatus.queued: 1,
+        DownloadTaskStatus.failed: 2,
+        DownloadTaskStatus.completed: 3,
+      };
+      return (order[a.status] ?? 4).compareTo(order[b.status] ?? 4);
+    });
+
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height * 0.65,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppDimensions.screenPaddingH,
+              AppDimensions.sp8,
+              AppDimensions.screenPaddingH,
+              AppDimensions.sp8,
+            ),
+            child: Row(
+              children: [
+                FaIcon(FontAwesomeIcons.download, size: 18, color: colors.accent),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    l10n.downloadManager,
+                    style: AppTextStyles.titleLarge(color: colors.textPrimary)
+                        .copyWith(fontWeight: FontWeight.w800),
+                  ),
                 ),
-                border: Border(
-                  top: BorderSide(color: borderCol, width: 1.5),
+                if (hasCompleted)
+                  TextButton(
+                    onPressed: () => ref.read(downloadQueueProvider.notifier).clearCompleted(),
+                    child: Text(l10n.clear, style: TextStyle(color: colors.accent)),
+                  ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: tasks.isEmpty
+                ? ReimixEmptyState(
+                    icon: FontAwesomeIcons.cloudArrowDown,
+                    title: l10n.noActiveDownloads,
+                    subtitle: l10n.onlineEmptyHint,
+                  )
+                : ListView.separated(
+                    padding: const EdgeInsets.all(AppDimensions.screenPaddingH),
+                    itemCount: tasks.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 10),
+                    itemBuilder: (_, idx) {
+                      final task = tasks[idx];
+                      return _DownloadTaskCard(task: task, colors: colors);
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DownloadTaskCard extends ConsumerWidget {
+  final DownloadTaskInfo task;
+  final ReimixThemeColors colors;
+
+  const _DownloadTaskCard({required this.task, required this.colors});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final notifier = ref.read(downloadQueueProvider.notifier);
+    final errorColor = Theme.of(context).colorScheme.error;
+
+    final statusText = switch (task.status) {
+      DownloadTaskStatus.downloading =>
+        '${(task.progress.clamp(0.0, 1.0) * 100).round()}% · ${task.speedLabel} · ETA ${task.etaLabel}',
+      DownloadTaskStatus.queued => l10n.queued,
+      DownloadTaskStatus.completed => l10n.downloaded,
+      DownloadTaskStatus.failed => task.errorMessage ?? l10n.downloadFailed,
+    };
+
+    return GlassmorphicCard(
+      enableBlur: false,
+      borderRadius: 16,
+      padding: const EdgeInsets.all(AppDimensions.sp12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              SongArtwork.fromSong(task.song, size: 46, borderRadius: 10),
+              const SizedBox(width: AppDimensions.sp12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      task.song.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.titleMedium(color: colors.textPrimary)
+                          .copyWith(fontSize: 14, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      statusText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.bodySmall(
+                        color: task.status == DownloadTaskStatus.failed
+                            ? errorColor
+                            : colors.textSecondary,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              child: Consumer(
-                builder: (context, ref, child) {
-                  final videosAsync = ref.watch(playlistVideosProvider(playlist.id));
-                  return Column(
-                    children: [
-                      Container(
-                        margin: const EdgeInsets.only(top: AppDimensions.sp12),
-                        width: 40,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: isDark ? Colors.white24 : Colors.black12,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppDimensions.sp20,
-                          vertical: AppDimensions.sp16,
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(
-                              child: Row(
-                                children: [
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(8),
-                                    child: CachedNetworkImage(
-                                      imageUrl: playlist.thumbnailUrl,
-                                      width: 50,
-                                      height: 50,
-                                      fit: BoxFit.cover,
-                                      errorWidget: (_, _, _) => const Icon(Icons.music_note),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          playlist.title,
-                                          style: AppTextStyles.titleMedium(color: textColor).copyWith(
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                        Text(
-                                          '${playlist.videoCount} videos',
-                                          style: AppTextStyles.bodyMedium(color: subtextColor),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            IconButton(
-                              icon: const FaIcon(FontAwesomeIcons.xmark, size: 20),
-                              onPressed: () => Navigator.pop(context),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const Divider(height: 1),
-                      Padding(
-                        padding: const EdgeInsets.all(12.0),
-                        child: SizedBox(
-                          width: double.infinity,
-                          child: ElevatedButton.icon(
-                            onPressed: videosAsync.value == null
-                                ? null
-                                : () {
-                                    final songs = videosAsync.value!;
-                                    if (songs.isNotEmpty) {
-                                      ref.read(playerProvider.notifier).play(
-                                            songs.first,
-                                            queue: songs,
-                                            index: 0,
-                                          );
-                                      Navigator.pop(context);
-                                    }
-                                  },
-                            icon: const FaIcon(FontAwesomeIcons.play, size: 12),
-                            label: const Text('Play Playlist Queue'),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: moodAccent,
-                              foregroundColor: Colors.white,
-                              elevation: 0,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const Divider(height: 1),
-                      Expanded(
-                        child: videosAsync.when(
-                          loading: () => const Center(child: CircularProgressIndicator()),
-                          error: (e, _) => Center(child: Text('Error loading songs: $e')),
-                          data: (songs) {
-                            if (songs.isEmpty) {
-                              return const Center(child: Text('No videos found in this playlist.'));
-                            }
-                            return ListView.builder(
-                              padding: EdgeInsets.zero,
-                              itemCount: songs.length,
-                              itemBuilder: (context, idx) {
-                                final song = songs[idx];
-                                return ListTile(
-                                  onTap: () {
-                                    ref.read(playerProvider.notifier).play(song);
-                                    Navigator.pop(context);
-                                  },
-                                  leading: ClipRRect(
-                                    borderRadius: BorderRadius.circular(8),
-                                    child: CachedNetworkImage(
-                                      imageUrl: song.albumArtPath ?? '',
-                                      width: 40,
-                                      height: 40,
-                                      fit: BoxFit.cover,
-                                      errorWidget: (_, _, _) => const Icon(Icons.music_note),
-                                    ),
-                                  ),
-                                  title: Text(
-                                    song.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: textColor, fontSize: 14),
-                                  ),
-                                  subtitle: Text(
-                                    song.artist ?? 'Unknown',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: subtextColor, fontSize: 12),
-                                  ),
-                                );
-                              },
-                            );
-                          },
-                        ),
-                      ),
-                    ],
-                  );
-                },
+              if (task.status == DownloadTaskStatus.failed)
+                IconButton(
+                  tooltip: l10n.retry,
+                  icon: FaIcon(FontAwesomeIcons.rotateRight, size: 15, color: colors.accent),
+                  onPressed: () => notifier.retry(task.videoId),
+                ),
+              IconButton(
+                tooltip: l10n.remove,
+                icon: FaIcon(FontAwesomeIcons.xmark, size: 15, color: colors.textSecondary),
+                onPressed: () => notifier.dismissTask(task.videoId),
+              ),
+            ],
+          ),
+          if (task.status == DownloadTaskStatus.downloading ||
+              task.status == DownloadTaskStatus.queued) ...[
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: LinearProgressIndicator(
+                value: task.status == DownloadTaskStatus.queued
+                    ? null
+                    : task.progress.clamp(0.0, 1.0),
+                minHeight: 5,
+                backgroundColor: colors.accent.withValues(alpha: 0.14),
+                valueColor: AlwaysStoppedAnimation<Color>(colors.accent),
               ),
             ),
           ],
-        ),
+        ],
       ),
     );
   }
